@@ -1,4 +1,4 @@
-"""Tradução contra um servidor local que imita a API; nada é cobrado."""
+"""Tradução contra um servidor local que imita o Ollama e a API do Claude."""
 
 import json
 import threading
@@ -10,7 +10,9 @@ import pytest
 
 from tradutor_cartoon import cli
 from tradutor_cartoon.modelos import Balao, Caixa, Linha, Pagina
-from tradutor_cartoon.tradutor import ErroDeTraducao, TradutorClaude
+from tradutor_cartoon.tradutor import ErroDeTraducao
+from tradutor_cartoon.tradutor_claude import TradutorClaude
+from tradutor_cartoon.tradutor_ollama import TradutorOllama, endereco
 
 INGLES = Path(__file__).parent / "paginas" / "en.png"
 
@@ -35,8 +37,14 @@ def erro(status, tipo="api_error"):
     return status, {"type": "error", "error": {"type": tipo, "message": "falhou"}}
 
 
+def ollama(conteudo, motivo="stop"):
+    return 200, {"message": {"role": "assistant", "content": conteudo}, "done_reason": motivo}
+
+
 def traduzir_tudo(pedido):
-    falas = json.loads(pedido["messages"][0]["content"])["pagina"]
+    falas = json.loads(pedido["messages"][-1]["content"])["pagina"]
+    if "format" in pedido:  # Ollama
+        return ollama(json.dumps({str(f["id"]): "T:" + f["texto"] for f in falas if f["traduzir"]}))
     return mensagem(
         json.dumps(
             {"falas": [{"id": f["id"], "traducao": "T:" + f["texto"]} for f in falas if f["traduzir"]]}
@@ -76,6 +84,7 @@ def api(monkeypatch):
     estado.url = f"http://127.0.0.1:{servidor.server_port}"
     monkeypatch.setenv("ANTHROPIC_BASE_URL", estado.url)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "teste")
+    monkeypatch.setenv("OLLAMA_HOST", estado.url)
     yield estado
     servidor.shutdown()
     servidor.server_close()
@@ -183,6 +192,7 @@ def test_modelo_sem_reserva(api):
 
 def test_linha_de_comando(api, capsys):
     assert cli.main(["imagem", str(INGLES), "--sem-coreano", "--traduzir", "--para", "PT-br"]) == 0
+    assert api.pedidos[0]["model"] == "gemma4:e4b"
     assert "-> T:WE HAVE TO GO" in capsys.readouterr().out
 
 
@@ -192,7 +202,7 @@ def test_sem_chave_ainda_mostra_a_leitura(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     with pytest.raises(SystemExit) as info:
-        cli.main(["imagem", str(INGLES), "--sem-coreano", "--traduzir"])
+        cli.main(["imagem", str(INGLES), "--sem-coreano", "--traduzir", "--provedor", "claude"])
     assert info.value.code == 1
     saida = capsys.readouterr()
     assert "WE HAVE TO GO RIGHT NOW!" in saida.out
@@ -202,3 +212,50 @@ def test_sem_chave_ainda_mostra_a_leitura(monkeypatch, tmp_path, capsys):
 def test_idioma_de_destino_invalido():
     with pytest.raises(SystemExit):
         cli.main(["imagem", str(INGLES), "--traduzir", "--para", "klingon"])
+
+
+def test_ollama_exige_uma_traducao_por_fala(api):
+    p = pagina(("...", "ja"), ("どこへ行くの？", "ja"), ("助けて！", "ja"))
+    TradutorOllama(url=api.url).traduzir(p, "pt-BR")
+    assert [b.traducao for b in p.baloes] == ["...", "T:どこへ行くの？", "T:助けて！"]
+    assert api.pedidos[0]["format"]["required"] == ["2", "3"]
+
+
+def test_ollama_repete_resposta_invalida(api):
+    api.respostas = [ollama('{"1": "co', "length")]
+    p = pagina(("UM", "en"))
+    TradutorOllama(url=api.url).traduzir(p, "pt-BR")
+    assert p.baloes[0].traducao == "T:UM"
+
+
+@pytest.mark.parametrize(
+    ("resposta", "trecho", "definitivo"),
+    [
+        ((404, {"error": "model not found"}), "ollama pull gemma4:e4b", True),
+        ((500, {"error": "sem memória"}), "sem mem", False),
+    ],
+)
+def test_falhas_do_ollama(api, resposta, trecho, definitivo):
+    api.respostas = [resposta]
+    with pytest.raises(ErroDeTraducao, match=trecho) as info:
+        TradutorOllama(url=api.url).traduzir(pagina(("UM", "en")), "pt-BR")
+    assert info.value.definitivo is definitivo
+
+
+def test_ollama_desligado():
+    with pytest.raises(ErroDeTraducao, match="não está rodando"):
+        TradutorOllama(url="http://127.0.0.1:1").traduzir(pagina(("UM", "en")), "pt-BR")
+
+
+@pytest.mark.parametrize(
+    ("valor", "esperado"),
+    [
+        ("", "http://127.0.0.1:11434"),
+        ("0.0.0.0", "http://127.0.0.1:11434"),
+        ("192.168.0.5:8080", "http://192.168.0.5:8080"),
+        ("https://casa.exemplo/", "https://casa.exemplo"),
+    ],
+)
+def test_endereco_do_ollama(monkeypatch, valor, esperado):
+    monkeypatch.setenv("OLLAMA_HOST", valor)
+    assert endereco() == esperado

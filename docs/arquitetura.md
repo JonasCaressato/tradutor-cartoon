@@ -11,9 +11,8 @@ captura.py ──> ocr.py ──> baloes.py ──> idioma.py ──> tradutor.p
 
 ## Decisões
 
-**OCR local, LLM só na tradução.** Ler a imagem na própria máquina é rápido, não
-tem custo por página e dá a posição exata de cada texto, necessária para desenhar
-a tradução por cima. A LLM recebe apenas o texto. `MotorOCR` é um contrato: dá
+**OCR local, LLM só na tradução.** Ler a imagem sem LLM é rápido e dá a
+posição exata de cada texto, necessária para desenhar a tradução por cima. A LLM recebe apenas o texto. `MotorOCR` é um contrato: dá
 para trocar o motor sem mexer no resto.
 
 **Dois modelos de leitura.** O PP-OCRv6, que já vem com o `rapidocr`, não tem
@@ -33,11 +32,14 @@ devolve um JSON com a tradução de cada `id`. Vê também até 30 falas anterio
 manter nomes e tom. As traduções ficam em memória enquanto o programa roda; não são
 gravadas em disco.
 
+**Modelo local como padrão.** `tradutor_ollama.py` usa um modelo aberto pelo Ollama:
+sem custo, sem conta e sem enviar o texto. O formato da resposta tem um campo
+obrigatório por fala, porque modelos pequenos esquecem itens de listas.
+`tradutor_claude.py` é a alternativa paga. A parte comum fica em `TradutorLLM`, em
+`tradutor.py`; para usar outra LLM, basta implementar `_chamar`.
+
 **Falhas não escondem a leitura.** Se a tradução falhar, o texto original é mostrado
-mesmo assim. O SDK repete falhas de rede; uma resposta malformada é pedida mais uma
-vez. Se o modelo recusar por segurança, a API reencaminha o pedido a outro modelo
-(`fallbacks`), quando o modelo escolhido permite. `Tradutor` é um contrato: dá para
-usar outra LLM.
+mesmo assim. Uma resposta malformada é pedida mais uma vez.
 
 ## Formato de saída
 

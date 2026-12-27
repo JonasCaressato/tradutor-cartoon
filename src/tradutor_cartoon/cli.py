@@ -20,13 +20,11 @@ from .idioma import NOMES
 from .leitor import Leitor, desenhar
 from .modelos import Pagina
 from .ocr import MotorRapidOCR
-from .tradutor import (
-    ESFORCO_PADRAO,
-    ESFORCOS,
-    MODELO_PADRAO,
-    ErroDeTraducao,
-    TradutorClaude,
-)
+from .tradutor import ErroDeTraducao, Tradutor
+from .tradutor_claude import MODELO_PADRAO as MODELO_CLAUDE
+from .tradutor_claude import TradutorClaude
+from .tradutor_ollama import MODELO_PADRAO as MODELO_OLLAMA
+from .tradutor_ollama import TradutorOllama
 
 
 def _regiao(valor: str) -> Regiao:
@@ -67,17 +65,19 @@ def criar_parser() -> argparse.ArgumentParser:
     )
     traducao = comuns.add_argument_group("tradução")
     traducao.add_argument(
-        "--traduzir", action="store_true", help="traduz as falas com o Claude (exige chave da API)"
+        "--traduzir", action="store_true", help="traduz as falas com uma LLM"
     )
     traducao.add_argument(
         "--para", type=_idioma_destino, default="pt-BR", metavar="IDIOMA", help="padrão: pt-BR"
     )
-    traducao.add_argument("--modelo", default=MODELO_PADRAO, help=f"padrão: {MODELO_PADRAO}")
     traducao.add_argument(
-        "--esforco",
-        choices=ESFORCOS,
-        default=ESFORCO_PADRAO,
-        help=f"quanto o modelo pensa; menos é mais rápido e barato (padrão: {ESFORCO_PADRAO})",
+        "--provedor",
+        choices=("ollama", "claude"),
+        default="ollama",
+        help="ollama é gratuito e roda na sua máquina (padrão); claude é pago por uso",
+    )
+    traducao.add_argument(
+        "--modelo", help=f"padrão: {MODELO_OLLAMA} no ollama e {MODELO_CLAUDE} no claude"
     )
 
     parser = argparse.ArgumentParser(prog="tradutor-cartoon", description=__doc__)
@@ -94,6 +94,12 @@ def criar_parser() -> argparse.ArgumentParser:
     )
     tela.add_argument("--intervalo", type=_intervalo, default=1.0, help="segundos entre capturas")
     return parser
+
+
+def _criar_tradutor(provedor: str, modelo: str | None) -> Tradutor:
+    if provedor == "claude":
+        return TradutorClaude(modelo=modelo or MODELO_CLAUDE)
+    return TradutorOllama(modelo=modelo or MODELO_OLLAMA)
 
 
 def _mostrar(pagina: Pagina, em_json: bool) -> None:
@@ -128,7 +134,7 @@ def main(argv: list[str] | None = None) -> int:
         falha = None
         if args.traduzir:
             try:
-                tradutor = tradutor or TradutorClaude(modelo=args.modelo, esforco=args.esforco)
+                tradutor = tradutor or _criar_tradutor(args.provedor, args.modelo)
                 tradutor.traduzir(pagina, args.para)
             except ErroDeTraducao as erro:
                 falha = erro

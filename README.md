@@ -74,30 +74,52 @@ Com `--json`, a saída traz também a posição de cada balão e do seu texto.
 
 ## Tradução
 
-A tradução usa o Claude, pela API da Anthropic, que é paga por uso. Cada pessoa usa
-a própria conta. Configure o acesso uma vez:
+A tradução é **gratuita**: usa o Gemma 4, um modelo aberto do Google, rodando na sua
+própria máquina pelo [Ollama](https://ollama.com/download). Não precisa de conta nem
+de chave.
+
+1. Instale o [Ollama](https://ollama.com/download) e deixe-o aberto.
+2. Baixe o modelo, uma única vez (cerca de 7 GB):
 
 ```bash
-ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+ollama pull gemma4:e4b
 ```
 
-Nunca coloque a chave em um arquivo do repositório.
-
-Depois, acrescente `--traduzir` a qualquer comando de leitura:
+3. Acrescente `--traduzir` a qualquer comando de leitura:
 
 ```bash
 tradutor-cartoon tela --continuo --traduzir
 ```
 
-| Opção | Para que serve | Padrão |
+| Modelo | Download | Quando usar |
 | --- | --- | --- |
-| `--para IDIOMA` | idioma da tradução: `pt-BR`, `en`, `es`, `ja`... | `pt-BR` |
-| `--modelo MODELO` | modelo do Claude | `claude-opus-5-6` |
-| `--esforco NÍVEL` | `low`, `medium`, `high`, `xhigh` ou `max`; menos é mais rápido e barato | `medium` |
+| `gemma4:e2b` | 4,6 GB | computador mais fraco; frases um pouco menos naturais |
+| `gemma4:e4b` | 6,6 GB | padrão; recomendado ter 16 GB de memória |
+| `gemma4:12b` ou maior | maior | placa de vídeo com bastante memória; não testado aqui |
 
-Para gastar menos, experimente `--modelo claude-haiku-5-5` ou `--esforco low` e
-compare a qualidade. Falas que já apareceram na mesma execução não são cobradas de
-novo, e no modo contínuo o programa espera a tela parar antes de traduzir.
+Para trocar, baixe o modelo com `ollama pull` e use `--modelo gemma4:e2b`. O idioma da
+tradução é `pt-BR`; mude com `--para en`, `--para es` etc.
+
+Sem placa de vídeo, em um processador de 4 núcleos, cada página de teste levou de 13 a
+23 segundos. Com placa de vídeo deve ser bem mais rápido. Falas que já apareceram na
+mesma execução não são traduzidas de novo.
+
+### Claude (opcional, pago)
+
+Quem quiser pode usar o Claude, pago por uso, no lugar do modelo gratuito. Ele nunca é
+usado sem `--provedor claude`.
+
+```bash
+pip install -e ".[claude]"
+```
+
+```bash
+ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+```
+
+```bash
+tradutor-cartoon tela --traduzir --provedor claude
+```
 
 ## Idiomas
 
@@ -111,14 +133,16 @@ novo, e no modo contínuo o programa espera a tela parar antes de traduzir.
 
 ## Privacidade
 
-A leitura roda toda na sua máquina, e nenhuma imagem é enviada. Sem `--traduzir`, a
-internet só é usada para baixar o modelo coreano. Com `--traduzir`, o texto lido na
-tela vai para a API da Anthropic; o modelo padrão exige retenção de 30 dias. Use
-`--regiao` para não enviar textos de outras janelas.
+A leitura e a tradução rodam na sua máquina: nem a imagem nem o texto são enviados. A
+internet só é usada para baixar os modelos.
+
+A exceção é `--provedor claude`, que envia o texto lido, nunca a imagem, para a API da
+Anthropic; o modelo padrão dela exige retenção de 30 dias.
 
 ## Limitações
 
-- A tradução foi testada só com uma API simulada; a qualidade ainda não foi avaliada.
+- O modelo gratuito erra mais em gírias, piadas e falas ambíguas.
+- O provedor `claude` foi testado só com uma API simulada.
 - As páginas de teste são sintéticas, com letra de imprensa. Letras desenhadas,
   onomatopeias e texto sobre arte carregada terão mais erros.
 - A ordem de leitura é uma aproximação: ainda não reconhece os quadros da página.

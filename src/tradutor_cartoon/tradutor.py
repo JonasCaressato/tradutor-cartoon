@@ -1,13 +1,14 @@
-"""Traduz as falas de uma página com uma LLM (Claude, da Anthropic).
+"""Traduz as falas de uma página com uma LLM.
 
-Só o texto das falas é enviado; a imagem fica na máquina. A página vai inteira em
-uma única chamada, para o modelo entender quem responde a quem.
+Só o texto das falas vai para a LLM, nunca a imagem. A página vai inteira em uma
+única chamada, para o modelo entender quem responde a quem.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+from abc import ABC, abstractmethod
 from collections import OrderedDict
 from typing import Protocol
 
@@ -16,15 +17,8 @@ from .modelos import Balao, Pagina
 
 log = logging.getLogger(__name__)
 
-MODELO_PADRAO = "claude-opus-5-6"
-ESFORCO_PADRAO = "medium"
-ESFORCOS = ("low", "medium", "high", "xhigh", "max")
-TEMPO_LIMITE = 120.0  # segundos por tentativa
 FALAS_DE_CONTEXTO = 30
 FALAS_NA_MEMORIA = 500
-
-# Modelos que podem recusar por segurança e aceitam reencaminhar a outro modelo.
-_COM_RESERVA = ("claude-opus-5", "claude-sonnet-5-5", "claude-sonnet-5-6", "claude-fable-5")
 
 INSTRUCOES = """\
 Você traduz falas de quadrinhos (gibi, mangá, manhwa, manhua e webtoon).
@@ -49,29 +43,6 @@ dentro de uma fala é só a quebra do balão.
 
 Devolva exatamente uma tradução para cada fala com "traduzir": true, com o mesmo "id"."""
 
-_FORMATO = {
-    "type": "json_schema",
-    "schema": {
-        "type": "object",
-        "properties": {
-            "falas": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "id": {"type": "integer"},
-                        "traducao": {"type": "string"},
-                    },
-                    "required": ["id", "traducao"],
-                    "additionalProperties": False,
-                },
-            }
-        },
-        "required": ["falas"],
-        "additionalProperties": False,
-    },
-}
-
 
 class ErroDeTraducao(Exception):
     """Falha ao traduzir. `definitivo` indica que tentar de novo não adianta."""
@@ -81,8 +52,8 @@ class ErroDeTraducao(Exception):
         self.definitivo = definitivo
 
 
-class _RespostaInvalida(Exception):
-    pass
+class RespostaInvalida(Exception):
+    """A LLM respondeu fora do formato; vale pedir de novo."""
 
 
 class Tradutor(Protocol):
@@ -92,25 +63,12 @@ class Tradutor(Protocol):
         """Preenche `traducao` nos balões da página."""
 
 
-class TradutorClaude:
-    def __init__(self, cliente=None, modelo: str = MODELO_PADRAO, esforco: str = ESFORCO_PADRAO):
-        if cliente is None:
-            import anthropic
+class TradutorLLM(ABC):
+    """Parte comum às LLMs: escolhe o que enviar, dá contexto e guarda o resultado."""
 
-            try:
-                cliente = anthropic.Anthropic(timeout=TEMPO_LIMITE)
-            except anthropic.AnthropicError as erro:
-                raise ErroDeTraducao(f"credencial inválida: {erro}", definitivo=True) from erro
-            if not (cliente.api_key or cliente.auth_token or cliente.credentials):
-                raise ErroDeTraducao(
-                    "falta a chave da API; defina ANTHROPIC_API_KEY (veja o README)",
-                    definitivo=True,
-                )
-        self._cliente = cliente
-        self._modelo = modelo
-        self._esforco = esforco
+    def __init__(self):
         # (destino, texto) -> tradução, da mais antiga à mais recente. Ao rolar a
-        # tela, falas repetidas não são pagas de novo.
+        # tela, falas repetidas não são traduzidas de novo.
         self._memoria: OrderedDict[tuple[str, str], str] = OrderedDict()
 
     def traduzir(self, pagina: Pagina, destino: str) -> None:
@@ -123,7 +81,8 @@ class TradutorClaude:
         if not pendentes:
             return
 
-        traducoes = self._pedir(self._montar_pedido(pagina, pendentes, destino))
+        pedido = self._montar_pedido(pagina, pendentes, destino)
+        traducoes = self._pedir(pedido, list(pendentes))
         for numero, balao in pendentes.items():
             traducao = traducoes.get(numero, "").strip()
             if traducao:
@@ -177,61 +136,19 @@ class TradutorClaude:
             ensure_ascii=False,
         )
 
-    def _pedir(self, pedido: str) -> dict[int, str]:
-        # O SDK já repete falhas de rede; aqui só se repete uma resposta malformada.
+    def _pedir(self, pedido: str, ids: list[int]) -> dict[int, str]:
         try:
-            return self._chamar(pedido)
-        except _RespostaInvalida as erro:
+            return self._chamar(INSTRUCOES, pedido, ids)
+        except RespostaInvalida as erro:
             log.info("resposta inválida (%s); tentando de novo", erro)
         try:
-            return self._chamar(pedido)
-        except _RespostaInvalida as erro:
+            return self._chamar(INSTRUCOES, pedido, ids)
+        except RespostaInvalida as erro:
             raise ErroDeTraducao(f"o modelo devolveu uma resposta inválida ({erro})") from erro
 
-    def _chamar(self, pedido: str) -> dict[int, str]:
-        import anthropic
-
-        reserva = {}
-        if self._modelo.startswith(_COM_RESERVA):
-            reserva = {"betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default"}
-        try:
-            resposta = self._cliente.beta.messages.create(
-                model=self._modelo,
-                max_tokens=16000,
-                system=INSTRUCOES,
-                messages=[{"role": "user", "content": pedido}],
-                output_config={"effort": self._esforco, "format": _FORMATO},
-                **reserva,
-            )
-        except anthropic.AuthenticationError as erro:
-            raise ErroDeTraducao("a chave da API foi recusada", definitivo=True) from erro
-        except anthropic.PermissionDeniedError as erro:
-            raise ErroDeTraducao("a chave não tem acesso a este modelo", definitivo=True) from erro
-        except anthropic.NotFoundError as erro:
-            raise ErroDeTraducao(f"o modelo {self._modelo} não existe", definitivo=True) from erro
-        except anthropic.BadRequestError as erro:
-            raise ErroDeTraducao(f"a API recusou o pedido: {erro.message}", definitivo=True) from erro
-        except anthropic.RateLimitError as erro:
-            raise ErroDeTraducao("limite de uso atingido; aguarde um pouco") from erro
-        except anthropic.APIStatusError as erro:
-            raise ErroDeTraducao(f"falha na API ({erro.status_code})") from erro
-        except anthropic.APITimeoutError as erro:
-            raise ErroDeTraducao("a API demorou demais para responder") from erro
-        except anthropic.APIConnectionError as erro:
-            raise ErroDeTraducao("sem conexão com a API") from erro
-        return _interpretar(resposta)
-
-
-def _interpretar(resposta) -> dict[int, str]:
-    if resposta.stop_reason == "refusal":
-        raise ErroDeTraducao("o modelo se recusou a traduzir esta página")
-    if resposta.stop_reason != "end_turn":
-        raise _RespostaInvalida(resposta.stop_reason)
-    textos = [bloco.text for bloco in resposta.content if bloco.type == "text"]
-    try:
-        return {fala["id"]: fala["traducao"] for fala in json.loads(textos[-1])["falas"]}
-    except (IndexError, KeyError, TypeError, ValueError) as erro:
-        raise _RespostaInvalida("JSON inesperado") from erro
+    @abstractmethod
+    def _chamar(self, instrucoes: str, pedido: str, ids: list[int]) -> dict[int, str]:
+        """Faz uma chamada à LLM e devolve a tradução de cada id."""
 
 
 def nome_do_destino(destino: str) -> str:
