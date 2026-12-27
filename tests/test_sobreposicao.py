@@ -37,6 +37,7 @@ class Mundo:
         self.pagina = PAGINA.copy()
         self.falas = list(FALAS)
         self.menu = None
+        self.tampadas = []
         self.vistas = []
         self.pedidos = []
         self.falha = None
@@ -55,7 +56,7 @@ class Mundo:
         tela = self.limpa()
         for c in self.controle.quadro.areas():
             tela[c.y1 : c.y2, c.x1 : c.x2] = 7
-        return tela, []
+        return tela, self.tampadas
 
     def detectar(self, imagem, rolavel):
         self.vistas.append((imagem.copy(), self.limpa()))
@@ -181,6 +182,11 @@ def test_fala_cortada_nao_fica_duplicada(mundo):
     mundo.rolagem = 460
     quadro = mundo.avancar(4)
     assert mundo.alturas(quadro) == [700 - 460] and not quadro.marcas
+
+
+def test_ignora_o_que_esta_sob_o_painel(mundo):
+    mundo.tampadas = [Caixa(150, 130, 400, 180)]
+    assert mundo.avancar(4).areas() == [] and mundo.pedidos == []
 
 
 def test_nao_desenha_sobre_a_barra_do_navegador(mundo):

@@ -321,13 +321,14 @@ class Controle:
             or _confere(a, busca.imagem, busca.posicao, None, busca.tampadas)
         ]
         for fala in busca.falas:
+            if any(fala.texto.fracao_em(t) > 0 for t in busca.tampadas):
+                continue  # embaixo do painel; aparece quando a página rolar
             c = fala.caixa
             cortada = (
                 c.y1 <= visivel.y1 + 3
                 or c.y2 >= visivel.y2 - 3
                 or c.x1 <= 2
                 or c.x2 >= largura - 2
-                or any(fala.texto.fracao_em(t) > 0 for t in busca.tampadas)
             )
             # Espaço em volta para a tradução, que pode ser maior que o original.
             folga = 16 if fala.balao else max(16, round(0.75 * max(fala.texto.largura, fala.texto.altura)))

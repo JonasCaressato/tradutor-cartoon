@@ -174,6 +174,8 @@ Anthropic; o modelo padrão dela exige retenção de 30 dias.
   quando não estiver lendo.
 - As páginas de teste do repositório são sintéticas, com letra de imprensa. Letra
   desenhada, principalmente em imagem pequena, e onomatopeias têm mais erros.
+- Enquanto a página se move, a tradução pode ficar um instante atrás do balão ou deixar um
+  rastro, que some quando ela para.
 - Só a rolagem vertical é acompanhada. Ao trocar de página, os balões são procurados de
   novo.
 - A ordem de leitura é uma aproximação: ainda não reconhece os quadros da página.
