@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tradutor-cartoon"
+version = "0.1.0"
+description = "Lê balões de gibi, mangá, manhwa e webtoon direto da tela e identifica o idioma."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "rapidocr>=3.10,<3.11",
+    "onnxruntime>=1.20",
+    "opencv-python-headless>=4.8",
+    "numpy>=1.26",
+    "mss>=10.0",
+    "py3langid>=0.4,<0.5",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+tradutor-cartoon = "tradutor_cartoon.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
