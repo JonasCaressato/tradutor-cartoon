@@ -1,19 +1,19 @@
 # Arquitetura
 
 ```text
-captura.py ──> ocr.py ──> baloes.py ──> idioma.py ──> Pagina (JSON)
-  tela ou      linhas      linhas        idioma da       entrada da
-  arquivo      de texto    agrupadas     página e de     etapa de tradução
-                           em balões     cada fala
+captura.py ──> ocr.py ──> baloes.py ──> idioma.py ──> tradutor.py ──> Pagina
+  tela ou      linhas      linhas        idioma da      tradução de     (JSON)
+  arquivo      de texto    agrupadas     página e de    cada fala
+                           em balões     cada fala      (opcional)
 ```
 
-`leitor.py` liga as etapas e `cli.py` é a linha de comando.
+`leitor.py` liga as etapas de leitura e `cli.py` é a linha de comando.
 
 ## Decisões
 
 **OCR local, LLM só na tradução.** Ler a imagem na própria máquina é rápido, não
 tem custo por página e dá a posição exata de cada texto, necessária para desenhar
-a tradução por cima. A LLM receberá apenas o texto. `MotorOCR` é um contrato: dá
+a tradução por cima. A LLM recebe apenas o texto. `MotorOCR` é um contrato: dá
 para trocar o motor sem mexer no resto.
 
 **Dois modelos de leitura.** O PP-OCRv6, que já vem com o `rapidocr`, não tem
@@ -28,6 +28,17 @@ qualquer cor. Texto fora de balão sai com `tem_contorno: false`.
 coreano; só ideogramas, chinês, a não ser que o resto da página seja japonês. No
 alfabeto latino, a decisão é estatística, e falas curtas seguem a página.
 
+**Uma chamada por página.** O modelo recebe todas as falas em ordem de leitura e
+devolve um JSON com a tradução de cada `id`. Vê também até 30 falas anteriores, para
+manter nomes e tom. As traduções ficam em memória enquanto o programa roda; não são
+gravadas em disco.
+
+**Falhas não escondem a leitura.** Se a tradução falhar, o texto original é mostrado
+mesmo assim. O SDK repete falhas de rede; uma resposta malformada é pedida mais uma
+vez. Se o modelo recusar por segurança, a API reencaminha o pedido a outro modelo
+(`fallbacks`), quando o modelo escolhido permite. `Tradutor` é um contrato: dá para
+usar outra LLM.
+
 ## Formato de saída
 
 ```json
@@ -35,11 +46,13 @@ alfabeto latino, a decisão é estatística, e falas curtas seguem a página.
   "largura": 900,
   "altura": 1200,
   "idioma": "en",
+  "idioma_destino": "pt-BR",
   "baloes": [
     {
       "texto": "WHAT ARE YOU DOING HERE?",
       "linhas": ["WHAT ARE YOU", "DOING HERE?"],
       "idioma": "en",
+      "traducao": "O que você está fazendo aqui?",
       "confianca": 0.996,
       "vertical": false,
       "tem_contorno": true,
@@ -51,7 +64,8 @@ alfabeto latino, a decisão é estatística, e falas curtas seguem a página.
 ```
 
 Caixas são `[x1, y1, x2, y2]` em pixels da imagem analisada. Os balões vêm em
-ordem de leitura; `und` significa idioma indefinido.
+ordem de leitura; `und` significa idioma indefinido. Sem
+`--traduzir`, `idioma_destino` e `traducao` são `null`.
 
 ## Celular
 

@@ -20,6 +20,13 @@ from .idioma import NOMES
 from .leitor import Leitor, desenhar
 from .modelos import Pagina
 from .ocr import MotorRapidOCR
+from .tradutor import (
+    ESFORCO_PADRAO,
+    ESFORCOS,
+    MODELO_PADRAO,
+    ErroDeTraducao,
+    TradutorClaude,
+)
 
 
 def _regiao(valor: str) -> Regiao:
@@ -30,6 +37,15 @@ def _regiao(valor: str) -> Regiao:
     if x < 0 or y < 0 or largura <= 0 or altura <= 0:
         raise argparse.ArgumentTypeError("X e Y não podem ser negativos; o tamanho deve ser positivo")
     return x, y, largura, altura
+
+
+def _idioma_destino(valor: str) -> str:
+    base, _, variante = valor.partition("-")
+    codigo = f"{base.lower()}-{variante}" if variante else base.lower()
+    conhecidos = {nome.lower(): nome for nome in [*NOMES, "pt-BR"] if nome not in ("und", "zh")}
+    if codigo.lower() not in conhecidos:
+        raise argparse.ArgumentTypeError("use um destes: " + ", ".join(sorted(conhecidos.values())))
+    return conhecidos[codigo.lower()]
 
 
 def _intervalo(valor: str) -> float:
@@ -48,6 +64,20 @@ def criar_parser() -> argparse.ArgumentParser:
     comuns.add_argument("--marcar", metavar="ARQUIVO", help="salva a imagem com os balões marcados")
     comuns.add_argument(
         "--sem-coreano", action="store_true", help="não baixa nem usa o modelo coreano"
+    )
+    traducao = comuns.add_argument_group("tradução")
+    traducao.add_argument(
+        "--traduzir", action="store_true", help="traduz as falas com o Claude (exige chave da API)"
+    )
+    traducao.add_argument(
+        "--para", type=_idioma_destino, default="pt-BR", metavar="IDIOMA", help="padrão: pt-BR"
+    )
+    traducao.add_argument("--modelo", default=MODELO_PADRAO, help=f"padrão: {MODELO_PADRAO}")
+    traducao.add_argument(
+        "--esforco",
+        choices=ESFORCOS,
+        default=ESFORCO_PADRAO,
+        help=f"quanto o modelo pensa; menos é mais rápido e barato (padrão: {ESFORCO_PADRAO})",
     )
 
     parser = argparse.ArgumentParser(prog="tradutor-cartoon", description=__doc__)
@@ -76,6 +106,8 @@ def _mostrar(pagina: Pagina, em_json: bool) -> None:
     print(f"Idioma da página: {NOMES[pagina.idioma]} ({pagina.idioma})")
     for numero, balao in enumerate(pagina.baloes, 1):
         print(f"{numero:>3}. [{balao.idioma}] {balao.texto}")
+        if balao.traducao is not None and balao.traducao != balao.texto:
+            print(f"     -> {balao.traducao}")
     sys.stdout.flush()
 
 
@@ -86,29 +118,43 @@ def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
 
-    leitor = None
+    leitor = Leitor(MotorRapidOCR(coreano=not args.sem_coreano))
+    tradutor = None
 
-    def processar(imagem) -> None:
-        nonlocal leitor
-        leitor = leitor or Leitor(MotorRapidOCR(coreano=not args.sem_coreano))
+    def processar(imagem) -> bool:
+        """Lê, traduz e mostra; devolve False se só a tradução falhou."""
+        nonlocal tradutor
         pagina = leitor.ler(imagem)
+        falha = None
+        if args.traduzir:
+            try:
+                tradutor = tradutor or TradutorClaude(modelo=args.modelo, esforco=args.esforco)
+                tradutor.traduzir(pagina, args.para)
+            except ErroDeTraducao as erro:
+                falha = erro
         _mostrar(pagina, args.json)
         if args.marcar:
             salvar_arquivo(args.marcar, desenhar(imagem, pagina.baloes))
+        if falha:
+            print(f"erro na tradução: {falha}", file=sys.stderr, flush=True)
+            if falha.definitivo:
+                raise SystemExit(1)
+        return falha is None
 
     try:
         if args.comando == "imagem":
-            processar(ler_arquivo(args.arquivo))
-            return 0
+            return 0 if processar(ler_arquivo(args.arquivo)) else 1
         with abrir_tela(args.monitor, args.regiao) as tela:
-            lida = None
+            if not args.continuo:
+                return 0 if processar(tela.capturar()) else 1
+            lida = anterior = None
             while True:
                 atual = tela.capturar()
-                if mudou(lida, atual):
+                # Espera a tela parar: não vale ler (nem pagar) no meio da rolagem.
+                if mudou(lida, atual) and not mudou(anterior, atual):
                     processar(atual)
                     lida = atual
-                if not args.continuo:
-                    return 0
+                anterior = atual
                 time.sleep(args.intervalo)
     except ErroDeCaptura as erro:
         print(f"erro: {erro}", file=sys.stderr)

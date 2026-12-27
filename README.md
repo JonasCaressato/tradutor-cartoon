@@ -3,13 +3,13 @@
 Ferramenta que lê os balões de gibis, mangás, manhwas e webtoons direto da tela
 para traduzi-los automaticamente.
 
-**Situação atual: etapa 1.** O programa captura a tela, encontra os balões, lê o
-texto e identifica o idioma. A tradução ainda não foi feita.
+**Situação atual: etapa 2.** O programa captura a tela, encontra os balões, lê o
+texto, identifica o idioma e traduz as falas. O resultado aparece no terminal.
 
 | Etapa | O que faz | Situação |
 | --- | --- | --- |
 | 1 | Captura, leitura dos balões e identificação do idioma | pronta no computador |
-| 2 | Tradução com LLM, usando a página inteira como contexto | a fazer |
+| 2 | Tradução com LLM, usando a página inteira como contexto | pronta no computador |
 | 3 | Mostrar a tradução por cima do balão | a fazer |
 | 4 | Aplicativo Android | a fazer |
 
@@ -72,6 +72,33 @@ Idioma da página: japonês (ja)
 
 Com `--json`, a saída traz também a posição de cada balão e do seu texto.
 
+## Tradução
+
+A tradução usa o Claude, pela API da Anthropic, que é paga por uso. Cada pessoa usa
+a própria conta. Configure o acesso uma vez:
+
+```bash
+ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+```
+
+Nunca coloque a chave em um arquivo do repositório.
+
+Depois, acrescente `--traduzir` a qualquer comando de leitura:
+
+```bash
+tradutor-cartoon tela --continuo --traduzir
+```
+
+| Opção | Para que serve | Padrão |
+| --- | --- | --- |
+| `--para IDIOMA` | idioma da tradução: `pt-BR`, `en`, `es`, `ja`... | `pt-BR` |
+| `--modelo MODELO` | modelo do Claude | `claude-opus-5-6` |
+| `--esforco NÍVEL` | `low`, `medium`, `high`, `xhigh` ou `max`; menos é mais rápido e barato | `medium` |
+
+Para gastar menos, experimente `--modelo claude-haiku-5-5` ou `--esforco low` e
+compare a qualidade. Falas que já apareceram na mesma execução não são cobradas de
+novo, e no modo contínuo o programa espera a tela parar antes de traduzir.
+
 ## Idiomas
 
 - **Japonês** (inclusive vertical), **coreano**, **chinês**, **inglês** e
@@ -84,11 +111,14 @@ Com `--json`, a saída traz também a posição de cada balão e do seu texto.
 
 ## Privacidade
 
-A leitura roda toda na sua máquina; nenhuma imagem é enviada. A internet só é
-usada para baixar o modelo coreano.
+A leitura roda toda na sua máquina, e nenhuma imagem é enviada. Sem `--traduzir`, a
+internet só é usada para baixar o modelo coreano. Com `--traduzir`, o texto lido na
+tela vai para a API da Anthropic; o modelo padrão exige retenção de 30 dias. Use
+`--regiao` para não enviar textos de outras janelas.
 
 ## Limitações
 
+- A tradução foi testada só com uma API simulada; a qualidade ainda não foi avaliada.
 - As páginas de teste são sintéticas, com letra de imprensa. Letras desenhadas,
   onomatopeias e texto sobre arte carregada terão mais erros.
 - A ordem de leitura é uma aproximação: ainda não reconhece os quadros da página.

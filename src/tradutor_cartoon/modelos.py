@@ -71,6 +71,7 @@ class Balao:
     tem_contorno: bool = False
     idioma: str = "und"
     texto: str = ""
+    traducao: str | None = None
 
     @property
     def caixa_texto(self) -> Caixa:
@@ -92,6 +93,7 @@ class Balao:
             "texto": self.texto,
             "linhas": [linha.texto for linha in self.linhas],
             "idioma": self.idioma,
+            "traducao": self.traducao,
             "confianca": round(self.confianca, 3),
             "vertical": self.vertical,
             "tem_contorno": self.tem_contorno,
@@ -108,11 +110,13 @@ class Pagina:
     altura: int
     idioma: str = "und"
     baloes: list[Balao] = field(default_factory=list)
+    idioma_destino: str | None = None
 
     def para_dict(self) -> dict:
         return {
             "largura": self.largura,
             "altura": self.altura,
             "idioma": self.idioma,
+            "idioma_destino": self.idioma_destino,
             "baloes": [balao.para_dict() for balao in self.baloes],
         }
