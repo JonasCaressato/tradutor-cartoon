@@ -128,7 +128,8 @@ class Traducoes(QWidget):
             self.show()
             self._deixar_passar_o_mouse()
             self.raise_()
-        self.update()
+        # Já, e não na próxima folga: o recorte novo não pode mostrar a pintura antiga.
+        self.repaint()
 
     def _deixar_passar_o_mouse(self) -> None:
         # No X11, o Qt ignora esta opção ao criar a janela; é preciso reaplicá-la.
