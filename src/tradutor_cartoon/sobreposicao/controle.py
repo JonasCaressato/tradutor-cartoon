@@ -327,7 +327,7 @@ class Controle:
                 or c.y2 >= visivel.y2 - 3
                 or c.x1 <= 2
                 or c.x2 >= largura - 2
-                or any(fala.caixa.fracao_em(t) > 0 for t in busca.tampadas)
+                or any(fala.texto.fracao_em(t) > 0 for t in busca.tampadas)
             )
             # Espaço em volta para a tradução, que pode ser maior que o original.
             folga = 16 if fala.balao else max(16, round(0.75 * max(fala.texto.largura, fala.texto.altura)))
@@ -338,7 +338,7 @@ class Controle:
                 busca.imagem[area.y1 : area.y2, area.x1 : area.x2].copy(),
                 cortada,
             )
-            iguais = [a for a in self._falas if _mesma(a.fala.texto, nova.fala.texto)]
+            iguais = [a for a in self._falas if _mesma(a, nova)]
             if any(not _melhor(nova, a) for a in iguais):
                 continue
             self._falas = [a for a in self._falas if a not in iguais] + [nova]
@@ -430,8 +430,14 @@ class Controle:
         return quadro
 
 
-def _mesma(a: Caixa, b: Caixa) -> bool:
-    return max(a.fracao_em(b), b.fracao_em(a)) > 0.5
+def _mesma(a: _Acompanhada, b: _Acompanhada) -> bool:
+    def coincidem(x: Caixa, y: Caixa) -> bool:
+        return max(x.fracao_em(y), y.fracao_em(x)) > 0.5
+
+    if coincidem(a.fala.texto, b.fala.texto):
+        return True
+    # De uma fala cortada, o detector erra o lugar do texto; o balão é mais confiável.
+    return (a.cortada or b.cortada) and coincidem(a.fala.caixa, b.fala.caixa)
 
 
 def _melhor(nova: _Acompanhada, antiga: _Acompanhada) -> bool:

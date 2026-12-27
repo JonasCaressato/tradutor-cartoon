@@ -372,7 +372,10 @@ class Aplicativo:
 
     def _avancar(self) -> None:
         try:
+            estava_visivel = self._traducoes.isVisible()
             self._traducoes.mostrar(self._controle.avancar(), self._largura_imagem)
+            if self._traducoes.isVisible() and not estava_visivel:
+                self._painel.raise_()  # as traduções não podem cobrir os botões
             self._erro_captura = None
         except ErroDeCaptura as erro:
             self._erro_captura = str(erro)

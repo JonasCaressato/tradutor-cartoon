@@ -171,6 +171,18 @@ def test_fala_cortada_so_e_lida_inteira(mundo):
     assert mundo.pedidos == [[680 - 325]]  # a contagem começa onde a página estava
 
 
+def test_fala_cortada_nao_fica_duplicada(mundo):
+    mundo.rolagem = 340
+    mundo.falas = [Fala(Caixa(202, 700, 218, 738), FALAS[1].balao)]  # texto mal localizado
+    mundo.avancar(3)
+    mundo.falas = list(FALAS)
+    mundo.rolagem = 440
+    mundo.avancar(2)
+    mundo.rolagem = 460
+    quadro = mundo.avancar(4)
+    assert mundo.alturas(quadro) == [700 - 460] and not quadro.marcas
+
+
 def test_nao_desenha_sobre_a_barra_do_navegador(mundo):
     mundo.avancar(3)
     for _ in range(4):
