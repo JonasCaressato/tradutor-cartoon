@@ -74,10 +74,11 @@ Com `--json`, a saída traz também a posição de cada balão e do seu texto.
 
 ## Idiomas
 
-- **Japonês** (inclusive vertical), **chinês**, **inglês** e **espanhol**: leitura
-  testada com as páginas de `tests/paginas`.
-- **Coreano**: usa um modelo extra, baixado sozinho na primeira vez que aparece um
-  texto que o modelo principal não lê bem. Use `--sem-coreano` para evitar isso.
+- **Japonês** (inclusive vertical), **coreano**, **chinês**, **inglês** e
+  **espanhol**: leitura testada com as páginas de `tests/paginas`.
+- O coreano usa um modelo extra, baixado sozinho de `modelscope.cn` na primeira vez
+  que aparece um texto que o modelo principal não lê bem. Use `--sem-coreano` para
+  evitar isso.
 - **Português, francês, italiano, alemão, indonésio, vietnamita, polonês e turco**:
   reconhecidos, mas sem página de teste.
 
