@@ -8,6 +8,7 @@ import logging
 import sys
 import threading
 import time
+from functools import cache
 
 from .captura import (
     ErroDeCaptura,
@@ -17,9 +18,10 @@ from .captura import (
     mudou,
     salvar_arquivo,
 )
+from .detector import Detector, ErroDeDeteccao
 from .idioma import NOMES
 from .leitor import Leitor, desenhar
-from .modelos import Pagina
+from .modelos import Caixa, Pagina
 from .ocr import MotorRapidOCR
 from .tradutor import ErroDeTraducao, Tradutor
 from .tradutor_claude import MODELO_PADRAO as MODELO_CLAUDE
@@ -100,9 +102,11 @@ def criar_parser() -> argparse.ArgumentParser:
     sobrepor.add_argument("--monitor", type=int, default=1, help="1 é o principal")
     area = sobrepor.add_mutually_exclusive_group()
     area.add_argument("--regiao", type=_regiao, metavar="X,Y,LARGURA,ALTURA")
-    area.add_argument("--inteira", action="store_true", help="usa a tela toda, sem perguntar")
+    area.add_argument(
+        "--selecionar", action="store_true", help="marca a área com o mouse, em vez da tela toda"
+    )
     sobrepor.add_argument(
-        "--intervalo", type=_intervalo, default=0.4, help="segundos entre capturas"
+        "--intervalo", type=_intervalo, default=0.2, help="segundos entre capturas"
     )
     return parser
 
@@ -115,9 +119,8 @@ def _criar_tradutor(provedor: str, modelo: str | None) -> Tradutor:
 
 def _sobrepor(args: argparse.Namespace) -> int:
     from .sobreposicao.janela import executar, medir
-    from .sobreposicao.remendos import criar_remendos, descartar_cortados
+    from .sobreposicao.remendos import criar_remendo
 
-    leitor = None
     tradutor = None
 
     def preparar() -> None:
@@ -126,22 +129,44 @@ def _sobrepor(args: argparse.Namespace) -> int:
         except ErroDeTraducao:
             pass  # reaparece no painel, na primeira tradução
 
-    # Enquanto a pessoa escolhe a área, o modelo já vai sendo carregado.
+    # O modelo já vai sendo carregado enquanto os balões são procurados.
     threading.Thread(target=preparar, daemon=True).start()
 
-    def processar(imagem, publicar):
-        nonlocal leitor, tradutor
-        leitor = leitor or Leitor(MotorRapidOCR(coreano=not args.sem_coreano))
+    @cache
+    def detector() -> Detector:
+        return Detector()
+
+    @cache
+    def leitor() -> Leitor:
+        return Leitor(MotorRapidOCR(coreano=not args.sem_coreano), detector())
+
+    def detectar(imagem, rolavel, area_escolhida):
+        if area_escolhida:  # a pessoa já separou os quadrinhos do resto
+            tudo = Caixa(0, 0, imagem.shape[1], imagem.shape[0])
+            return detector().detectar(imagem), [tudo]
+        return detector().detectar_na_tela(imagem, rolavel)
+
+    def processar(recortes, publicar):
+        nonlocal tradutor
         tradutor = tradutor or _criar_tradutor(args.provedor, args.modelo)
-        pagina = leitor.ler(imagem)
-        descartar_cortados(pagina)
+        pagina, baloes = leitor().ler_recortes(recortes)
+
+        def mostrar():
+            remendos = [
+                criar_remendo(recorte.imagem, balao, medir) if balao else None
+                for recorte, balao in zip(recortes, baloes)
+            ]
+            publicar(remendos, [balao is None or balao.traducao is not None for balao in baloes])
+
         # Falas já conhecidas aparecem logo; as novas esperam a LLM.
         tradutor.adiantar(pagina, args.para)
-        publicar(criar_remendos(imagem, pagina, medir))
+        mostrar()
         tradutor.traduzir(pagina, args.para)
-        return criar_remendos(imagem, pagina, medir)
+        mostrar()
 
-    return executar(processar, args.intervalo, args.monitor, args.regiao, args.inteira)
+    return executar(
+        detectar, processar, args.intervalo, args.monitor, args.regiao, args.selecionar
+    )
 
 
 def _mostrar(pagina: Pagina, em_json: bool) -> None:
@@ -173,13 +198,17 @@ def main(argv: list[str] | None = None) -> int:
             print(f"erro: {erro}", file=sys.stderr)
             return 1
 
-    leitor = Leitor(MotorRapidOCR(coreano=not args.sem_coreano))
+    try:
+        leitor = Leitor(MotorRapidOCR(coreano=not args.sem_coreano))
+    except ErroDeDeteccao as erro:
+        print(f"erro: {erro}", file=sys.stderr)
+        return 1
     tradutor = None
 
     def processar(imagem) -> bool:
         """Lê, traduz e mostra; devolve False se só a tradução falhou."""
         nonlocal tradutor
-        pagina = leitor.ler(imagem)
+        pagina = leitor.ler(imagem, na_tela=args.comando == "tela" and not args.regiao)
         falha = None
         if args.traduzir:
             try:

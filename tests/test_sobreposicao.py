@@ -1,145 +1,237 @@
 import os
 import time
 
+import cv2
 import numpy as np
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from tradutor_cartoon.modelos import Balao, Caixa, Linha, Pagina
-from tradutor_cartoon.sobreposicao.controle import ESPERA_MAXIMA, Controle
-from tradutor_cartoon.sobreposicao.remendos import (
-    LETRA_MINIMA,
-    Remendo,
-    criar_remendos,
-    descartar_cortados,
-)
+from tradutor_cartoon.modelos import Balao, Caixa, Fala, Linha
+from tradutor_cartoon.sobreposicao.controle import ENTRE_TENTATIVAS, Controle, Quadro
+from tradutor_cartoon.sobreposicao.remendos import LETRA_MINIMA, Remendo, criar_remendo
+from tradutor_cartoon.sobreposicao.rolagem import medir_rolagem
 from tradutor_cartoon.tradutor import ErroDeTraducao
 
 RNG = np.random.default_rng(0)
-PAGINA = RNG.integers(0, 255, (1200, 400, 3), dtype=np.uint8)
-REMENDO = Remendo(
-    "OI", 20, (255, 255, 255), (0, 0, 0),
-    Caixa(100, 100, 200, 150), Caixa(90, 90, 210, 160), Caixa(70, 70, 230, 180),
-)
+
+
+def textura(altura, largura):
+    """Desenho aleatório com manchas grandes, como arte de verdade."""
+    pequena = RNG.integers(0, 255, (altura // 20, largura // 20, 3), dtype=np.uint8)
+    return cv2.resize(pequena, (largura, altura), interpolation=cv2.INTER_CUBIC)
+
+
+PAGINA = textura(2000, 400)
+BARRA = textura(40, 400)
+FALAS = [Fala(Caixa(100, y, 200, y + 40), Caixa(80, y - 20, 220, y + 60)) for y in (100, 700, 1300)]
+ALTURA = 400
 
 
 class Mundo:
-    """Tela simulada: a página, a posição da rolagem e os remendos por cima."""
+    """Tela simulada: barra fixa, página que rola e o que a sobreposição desenha."""
 
-    def __init__(self, processar=None):
+    def __init__(self):
         self.rolagem = 0
         self.tempo = 0.0
-        self.lidas = []
         self.pagina = PAGINA.copy()
-        self.resposta = processar or (lambda imagem, publicar: [REMENDO])
-        self.controle = Controle(self.capturar, self.processar, lambda: self.tempo)
+        self.falas = list(FALAS)
+        self.menu = None
+        self.vistas = []
+        self.pedidos = []
+        self.falha = None
+        self.controle = Controle(
+            self.capturar, self.detectar, self.processar, lambda: self.tempo
+        )
 
     def limpa(self):
-        return self.pagina[self.rolagem : self.rolagem + 400].copy()
+        tela = self.pagina[self.rolagem : self.rolagem + ALTURA].copy()
+        tela[:40] = BARRA
+        if self.menu:
+            tela[self.menu.y1 : self.menu.y2, self.menu.x1 : self.menu.x2] = 200
+        return tela
 
     def capturar(self):
         tela = self.limpa()
-        for r in self.controle.visiveis:
-            for c in (r.apagar, r.escrever):
-                tela[c.y1 : c.y2, c.x1 : c.x2] = 7  # o que a sobreposição desenhou
-        return tela
+        for c in self.controle.quadro.areas():
+            tela[c.y1 : c.y2, c.x1 : c.x2] = 7
+        return tela, []
 
-    def processar(self, imagem, publicar):
-        self.lidas.append(imagem.copy())
-        return self.resposta(imagem, publicar)
+    def detectar(self, imagem, rolavel):
+        self.vistas.append((imagem.copy(), self.limpa()))
+        area = Caixa(0, 40, 400, ALTURA)
+        achadas = []
+        for fala in self.falas:
+            fala = fala.mover(0, -self.rolagem)
+            texto = fala.texto.cortar(area)
+            if texto.altura > 5:
+                achadas.append(Fala(texto, fala.balao.cortar(area)))
+        return achadas, [area]
+
+    def processar(self, recortes, publicar):
+        self.pedidos.append([r.posicao.y1 for r in recortes])
+        if self.falha:
+            raise self.falha
+        remendos = [
+            Remendo("OI", 20, (255, 255, 255), (0, 0, 0), r.fala.texto, r.fala.texto)
+            for r in recortes
+        ]
+        publicar(remendos, [True] * len(remendos))
 
     def avancar(self, vezes=1):
         for _ in range(vezes):
             self.tempo += 0.4
-            visiveis = self.controle.avancar()
+            quadro = self.controle.avancar()
             limite = time.time() + 2
-            while self.controle.trabalhando and self.controle._prontos.empty():
+            c = self.controle
+            while (c.buscando and c._buscas.empty()) or (c.traduzindo and c._resultados.empty()):
                 assert time.time() < limite
                 time.sleep(0.001)
-        return visiveis
+        return quadro
+
+    def alturas(self, quadro):
+        return sorted(r.apagar.y1 for r in quadro.remendos)
 
 
-def test_le_quando_a_tela_para_e_mostra():
-    mundo = Mundo()
-    assert mundo.avancar() == []
-    assert mundo.lidas == []
-    assert mundo.avancar(2) == [REMENDO]
+@pytest.fixture
+def mundo():
+    return Mundo()
+
+
+def test_marca_o_balao_e_depois_traduz(mundo):
+    assert mundo.avancar().areas() == []
+    quadro = mundo.avancar()
+    assert len(quadro.marcas) == 1 and not quadro.remendos
+    quadro = mundo.avancar()
+    assert mundo.alturas(quadro) == [100] and not quadro.marcas
     mundo.avancar(10)
-    assert len(mundo.lidas) == 1  # parada, a tela não é relida
+    assert len(mundo.vistas) == 1 and len(mundo.pedidos) == 1  # parada, nada é refeito
 
 
-def test_rolar_esconde_e_le_de_novo():
-    mundo = Mundo()
+def test_traducao_acompanha_a_rolagem_sem_reler(mundo):
     mundo.avancar(3)
-    mundo.rolagem = 200
-    assert mundo.avancar() == []
-    assert mundo.avancar(3) == [REMENDO]
-    assert len(mundo.lidas) == 2
-
-
-def test_nunca_le_a_propria_traducao():
-    mundo = Mundo()
+    for rolagem in (15, 30, 50):
+        mundo.rolagem = rolagem
+        assert mundo.alturas(mundo.avancar()) == [100 - rolagem]
     mundo.avancar(3)
-    mundo.pagina[300:400] = 0  # algo mudou longe da tradução
-    assert mundo.avancar() == [REMENDO]  # continua visível durante a nova leitura
+    assert len(mundo.pedidos) == 1
+
+
+def test_baloes_sao_marcados_durante_a_rolagem(mundo):
     mundo.avancar(3)
-    assert len(mundo.lidas) == 2
-    assert np.array_equal(mundo.lidas[1], mundo.limpa())
+    marcados = 0
+    for _ in range(12):
+        mundo.rolagem += 40
+        marcados += bool(mundo.avancar().marcas)
+    assert marcados
+    assert len(mundo.pedidos) == 1  # a leitura espera a página parar
+    assert mundo.alturas(mundo.avancar(4)) == [700 - 480]
 
 
-def test_resultado_atrasado_nao_aparece_fora_do_lugar():
-    def rolar_durante(imagem, publicar):
-        if len(mundo.lidas) == 1:
-            mundo.rolagem = 300
-        return [REMENDO]
-
-    mundo = Mundo(rolar_durante)
-    mundo.avancar(2)
-    assert mundo.avancar() == []
-    assert mundo.avancar(4) == [REMENDO]
-    assert np.array_equal(mundo.lidas[-1], mundo.limpa())
-
-
-def test_anuncio_animado_nao_impede_a_leitura():
-    mundo = Mundo()
-    for _ in range(int(ESPERA_MAXIMA / 0.4) + 3):
-        mundo.pagina[300:400] = RNG.integers(0, 255)
-        visiveis = mundo.avancar()
-    assert visiveis == [REMENDO]
+def test_voltar_mostra_na_hora_o_que_ja_foi_traduzido(mundo):
+    mundo.avancar(3)
+    for _ in range(8):
+        mundo.rolagem += 80
+        mundo.avancar()
+    mundo.avancar(3)
+    for _ in range(8):
+        mundo.rolagem -= 80
+        mundo.avancar()
+    # Poucas rodadas bastam: só é preciso ver o que estava embaixo dos desenhos.
+    assert mundo.alturas(mundo.avancar(3)) == [100]
+    assert mundo.pedidos.count([80]) == 1
 
 
-def test_falha_na_traducao_mantem_o_que_ja_estava_pronto():
-    def falhar(imagem, publicar):
-        publicar([REMENDO])
-        raise ErroDeTraducao("sem conexão")
+def test_rolagem_rapida_esconde_ate_diminuir(mundo):
+    mundo.avancar(3)
+    mundo.rolagem = 150
+    assert mundo.avancar().areas() == []
 
-    mundo = Mundo(falhar)
-    assert mundo.avancar(3) == [REMENDO]
+
+def test_nunca_le_os_proprios_desenhos(mundo):
+    mundo.avancar(3)
+    for _ in range(20):
+        mundo.rolagem += 30
+        mundo.avancar()
+    mundo.avancar(3)
+    assert len(mundo.vistas) > 5
+    for vista, limpa in mundo.vistas:
+        assert np.array_equal(vista[43:], limpa[43:])
+
+
+def test_fala_cortada_so_e_lida_inteira(mundo):
+    mundo.rolagem = 325  # a segunda fala começa a 375 e termina fora da tela
+    quadro = mundo.avancar(4)
+    # Ainda não se sabe onde a página acaba, mas a borda da tela já basta.
+    assert mundo.pedidos == [] and len(quadro.marcas) == 1
+    for _ in range(4):
+        mundo.rolagem += 30
+        mundo.avancar()
+    assert mundo.alturas(mundo.avancar(4)) == [700 - 445]
+    assert mundo.pedidos == [[680 - 325]]  # a contagem começa onde a página estava
+
+
+def test_nao_desenha_sobre_a_barra_do_navegador(mundo):
+    mundo.avancar(3)
+    for _ in range(4):
+        mundo.rolagem += 20
+        quadro = mundo.avancar()
+    assert quadro.limite.y1 >= 39
+    assert all(c.y1 >= 39 for c in quadro.areas())
+
+
+def test_menu_por_cima_esconde_a_traducao(mundo):
+    mundo.avancar(3)
+    mundo.menu = Caixa(60, 60, 260, 200)
+    assert mundo.avancar().remendos == []
+
+
+def test_troca_de_pagina_recomeca(mundo):
+    mundo.avancar(3)
+    mundo.pagina = textura(2000, 400)
+    mundo.falas = [FALAS[0].mover(0, 100)]
+    assert mundo.avancar().areas() == []
+    assert mundo.alturas(mundo.avancar(8)) == [200]
+
+
+def test_falha_na_traducao_tenta_de_novo_depois(mundo):
+    mundo.falha = ErroDeTraducao("sem conexão")
+    mundo.avancar(6)
     assert mundo.controle.erro == "sem conexão"
     assert not mundo.controle.pausado
+    assert len(mundo.pedidos) == 1
+    mundo.falha = None
+    mundo.tempo += ENTRE_TENTATIVAS
+    assert mundo.alturas(mundo.avancar(3)) == [100]
 
 
-def test_erro_definitivo_pausa_e_continuar_tenta_de_novo():
-    def falhar(imagem, publicar):
-        raise ErroDeTraducao("falta o modelo", definitivo=True)
-
-    mundo = Mundo(falhar)
+def test_erro_definitivo_pausa_e_continuar_tenta_de_novo(mundo):
+    mundo.falha = ErroDeTraducao("falta o modelo", definitivo=True)
     mundo.avancar(6)
     assert mundo.controle.pausado
     assert mundo.controle.erro == "falta o modelo"
-    assert len(mundo.lidas) == 1
-    mundo.resposta = lambda imagem, publicar: [REMENDO]
+    mundo.falha = None
     mundo.controle.continuar()
-    assert mundo.avancar(3) == [REMENDO]
+    assert mundo.alturas(mundo.avancar(5)) == [100]
 
 
-def test_pausar_esconde():
-    mundo = Mundo()
+def test_pausar_esconde(mundo):
     mundo.avancar(3)
     mundo.controle.pausar()
-    assert mundo.avancar(3) == []
-    assert len(mundo.lidas) == 1
+    assert mundo.avancar(3).areas() == []
+
+
+@pytest.mark.parametrize("passo", [-300, -37, 0, 1, 120])
+def test_medir_rolagem(passo):
+    antes, agora = PAGINA[600:1000], PAGINA[600 + passo : 1000 + passo].copy()
+    tampado = np.zeros((400, 400), bool)
+    tampado[150:200, 50:300] = True
+    agora[tampado] = 255
+    assert medir_rolagem(antes, agora, tampado) == -passo
+
+
+def test_medir_rolagem_sem_relacao():
+    assert medir_rolagem(PAGINA[:400], textura(400, 400)) is None
 
 
 def balao(traducao, caixa_texto, caixa=None, texto="x"):
@@ -164,8 +256,8 @@ def imagem():
 
 def test_remendo_fica_dentro_do_balao_com_cores_da_pagina(imagem):
     caixa = Caixa(50, 220, 350, 380)
-    pagina = Pagina(400, 400, baloes=[balao("ola mundo", Caixa(150, 280, 250, 310), caixa)])
-    [remendo] = criar_remendos(imagem, pagina, medir)
+    alvo = (balao("ola mundo", Caixa(150, 280, 250, 310), caixa))
+    remendo = criar_remendo(imagem, alvo, medir)
     assert remendo.fundo == (10, 20, 60)
     assert remendo.cor == (255, 255, 255)
     e = remendo.escrever
@@ -173,8 +265,8 @@ def test_remendo_fica_dentro_do_balao_com_cores_da_pagina(imagem):
 
 
 def test_texto_longo_diminui_a_letra_e_nao_sai_da_imagem(imagem):
-    pagina = Pagina(400, 400, baloes=[balao("palavra " * 12, Caixa(0, 0, 60, 60))])
-    [remendo] = criar_remendos(imagem, pagina, medir)
+    alvo = (balao("palavra " * 12, Caixa(0, 0, 60, 60)))
+    remendo = criar_remendo(imagem, alvo, medir)
     assert remendo.tamanho_letra == LETRA_MINIMA
     assert remendo.escrever.x1 >= 0 and remendo.escrever.y1 >= 0
     assert remendo.escrever.x2 <= 400 and remendo.escrever.y2 <= 400
@@ -182,15 +274,13 @@ def test_texto_longo_diminui_a_letra_e_nao_sai_da_imagem(imagem):
 
 def test_sem_traducao_nao_cobre_o_original(imagem):
     caixa = Caixa(10, 10, 60, 30)
-    pagina = Pagina(400, 400, baloes=[balao(None, caixa), balao("NO", caixa, texto="NO")])
-    assert criar_remendos(imagem, pagina, medir) == []
+    assert criar_remendo(imagem, balao(None, caixa), medir) is None
+    assert criar_remendo(imagem, balao("NO", caixa, texto="NO"), medir) is None
 
 
-def test_fala_cortada_pela_borda_e_ignorada():
-    inteira = balao("a", Caixa(10, 10, 60, 30))
-    pagina = Pagina(400, 400, baloes=[inteira, balao("b", Caixa(100, 0, 150, 20))])
-    descartar_cortados(pagina)
-    assert pagina.baloes == [inteira]
+REMENDO = Remendo(
+    "OI", 20, (255, 255, 255), (0, 0, 0), Caixa(100, 100, 200, 150), Caixa(90, 90, 210, 160)
+)
 
 
 def test_janela_recorta_so_os_remendos():
@@ -201,11 +291,13 @@ def test_janela_recorta_so_os_remendos():
 
     QApplication.instance() or QApplication([])
     janela = Traducoes(QRect(0, 0, 200, 200))
-    janela.mostrar([REMENDO], 400)  # a captura tem o dobro da resolução da janela
+    janela.mostrar(Quadro([REMENDO], [Caixa(300, 300, 380, 380)]), 400)  # a captura tem o dobro da resolução da janela
     assert janela.isVisible()
     assert janela.mask().contains(QPoint(75, 62))
     assert not janela.mask().contains(QPoint(20, 20))
-    janela.mostrar([], 400)
+    assert janela.mask().contains(QPoint(151, 170))  # a marca é só um contorno
+    assert not janela.mask().contains(QPoint(170, 170))
+    janela.mostrar(Quadro(), 400)
     assert not janela.isVisible()
     janela.close()
 

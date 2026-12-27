@@ -1,15 +1,16 @@
 # Arquitetura
 
 ```text
-captura.py ──> ocr.py ──> baloes.py ──> idioma.py ──> tradutor.py ──> Pagina
-  tela ou      linhas      linhas        idioma da      tradução de     (JSON)
-  arquivo      de texto    agrupadas     página e de    cada fala
-                           em balões     cada fala      (opcional)
+captura.py ──> detector.py ──> ocr.py ──> idioma.py ──> tradutor.py ──> Pagina
+  tela ou       balões e       linhas      idioma da      tradução de     (JSON)
+  arquivo       textos         de cada     página e de    cada fala
+                               fala        cada fala      (opcional)
 ```
 
-`sobreposicao/` usa essas etapas para mostrar a tradução na tela: `remendos.py` decide
-posição, cor e tamanho da letra; `controle.py`, quando ler, mostrar e esconder;
-`janela.py` tem as janelas, em Qt.
+`baloes.py` define a ordem de leitura. `sobreposicao/` usa essas etapas para mostrar a
+tradução na tela: `rolagem.py` mede quanto a página andou; `controle.py` acompanha os
+balões e decide o que buscar, ler e mostrar; `remendos.py`, a posição, a cor e o tamanho da
+letra; `janela.py` tem as janelas, em Qt.
 
 `leitor.py` liga as etapas de leitura e `cli.py` é a linha de comando.
 
@@ -23,9 +24,14 @@ para trocar o motor sem mexer no resto.
 letras coreanas. As linhas lidas com pouca confiança são relidas pelo PP-OCRv5
 coreano, e fica a leitura com a maior nota.
 
-**Balão = área lisa cercada por traço.** Os traços dividem a imagem em áreas. Duas
-linhas são da mesma fala se estão na mesma área e próximas. Funciona com balão de
-qualquer cor. Texto fora de balão sai com `tem_contorno: false`.
+**Detector treinado em quadrinhos.** Um RT-DETR-v2 pequeno (11 MB) encontra balões, textos
+em balões e textos soltos. Roda na tela inteira e, de novo, em pedaços da região com
+desenho, onde enxerga letras menores. O OCR lê só dentro de cada texto encontrado.
+
+**Na tela, só vale o que está no desenho.** O detector também marca textos do navegador.
+`localizar_arte` procura as regiões cheias de traços, ignorando os textos, e descarta o que
+está fora delas. Texto em fundo liso perto do desenho só vale se estiver na parte da tela
+que rola, o que se aprende na primeira rolagem.
 
 **Idioma por alfabeto, com a página como desempate.** Kana indica japonês; hangul,
 coreano; só ideogramas, chinês, a não ser que o resto da página seja japonês. No
@@ -45,11 +51,18 @@ obrigatório por fala, porque modelos pequenos esquecem itens de listas.
 **Falhas não escondem a leitura.** Se a tradução falhar, o texto original é mostrado
 mesmo assim. Uma resposta malformada é pedida mais uma vez.
 
-**A sobreposição não pode ler a si mesma.** As traduções também saem na captura da tela.
-Em vez de escondê-las a cada captura, o que faria a tela piscar, a área coberta é trocada
-pela imagem original guardada. Se algo em volta de uma tradução muda, todas somem, porque
-a página rolou. Só `controle.py` decide isso, sem depender de interface, e por isso é
-testado com uma tela simulada.
+**Balões têm posição na página, não na tela.** A cada captura, mede-se o deslocamento
+vertical em relação à anterior, e tudo anda junto. Por isso a tradução que fica pronta
+depois da rolagem ainda aparece no lugar certo. Antes de desenhar, confere-se se a imagem
+naquele ponto é a mesma de quando o balão foi achado; um menu por cima, por exemplo,
+esconde a tradução. Balões são buscados durante a rolagem, mas a LLM só é chamada quando a
+página para, primeiro para o que está visível.
+
+**A sobreposição não pode ler a si mesma.** O que ela desenha também sai na captura. Em vez
+de escondê-la a cada captura, o que faria a tela piscar, esses pixels são trocados pelos da
+captura anterior, já limpa, na posição para onde a página rolou. Onde isso ainda não foi
+visto, o desenho sai até a página aparecer. `controle.py` não depende de interface, e por
+isso é testado com uma tela simulada.
 
 ## Formato de saída
 
@@ -85,8 +98,8 @@ O programa em Python é para computador. No celular, cada sistema impõe regras
 próprias para ler a tela:
 
 - **Android**: possível. Um aplicativo em Kotlin captura a tela com
-  `MediaProjection` e desenha por cima com a permissão de sobreposição. Os modelos
-  de OCR são ONNX e rodam no Android com o ONNX Runtime; as regras de `baloes.py`
+  `MediaProjection` e desenha por cima com a permissão de sobreposição. O detector e
+  os modelos de OCR são ONNX e rodam no Android com o ONNX Runtime; as regras de `baloes.py`
   e `idioma.py` seriam reescritas em Kotlin, com as mesmas páginas de teste.
 - **iPhone**: o iOS não deixa um aplicativo desenhar sobre os outros. A alternativa
   é compartilhar uma captura de tela com o aplicativo e ver a tradução dentro dele.

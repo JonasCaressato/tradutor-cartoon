@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tradutor-cartoon"
-version = "0.4.0"
+version = "0.5.0"
 description = "Lê balões de gibi, mangá, manhwa e webtoon direto da tela, identifica o idioma e traduz."
 readme = "README.md"
 requires-python = ">=3.10"

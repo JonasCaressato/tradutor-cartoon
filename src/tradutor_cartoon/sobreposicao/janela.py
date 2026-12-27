@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import signal
 import sys
+from collections.abc import Callable
 
 import numpy as np
 from PySide6.QtCore import QPoint, QRect, QRectF, Qt, QTimer
@@ -22,9 +23,14 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QPushButton, QWidget
 
 from ..captura import ErroDeCaptura, Regiao, abrir_area
-from ..modelos import Caixa
-from .controle import Controle, Processar
+from ..modelos import Caixa, Fala
+from .controle import TRACO, Controle, Processar, Quadro
 from .remendos import Remendo
+
+# Como no controle, mais a informação de que a pessoa escolheu a área à mão.
+Detectar = Callable[[np.ndarray, "Caixa | None", bool], tuple[list[Fala], list[Caixa]]]
+
+INTERVALO_ROLANDO = 40  # milissegundos
 
 _QUEBRA = Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignCenter
 _FLUTUANTE = (
@@ -70,6 +76,15 @@ def pintar(pintor: QPainter, remendos: list[Remendo], folga: float = 0) -> None:
         pintor.drawText(_retangulo(remendo.escrever), int(_QUEBRA), remendo.texto)
 
 
+def pintar_marcas(pintor: QPainter, marcas: list[Caixa]) -> None:
+    """Contorna os balões encontrados que ainda não têm tradução."""
+    pintor.setBrush(Qt.BrushStyle.NoBrush)
+    pintor.setPen(QPen(QColor("#4da3ff"), TRACO))
+    meio = TRACO / 2
+    for marca in marcas:
+        pintor.drawRect(_retangulo(marca).adjusted(meio, meio, -meio, -meio))
+
+
 def desenhar_na_imagem(imagem: np.ndarray, remendos: list[Remendo]) -> np.ndarray:
     """Cópia da imagem (BGR) com as traduções aplicadas."""
     copia = np.ascontiguousarray(imagem).copy()
@@ -82,7 +97,7 @@ def desenhar_na_imagem(imagem: np.ndarray, remendos: list[Remendo]) -> np.ndarra
 
 
 class Traducoes(QWidget):
-    """Janela transparente e que não recebe cliques, com o formato dos remendos."""
+    """Janela transparente e que não recebe cliques, com o formato do que desenha."""
 
     def __init__(self, area: QRect):
         super().__init__(None, _FLUTUANTE | Qt.WindowType.WindowTransparentForInput)
@@ -90,28 +105,29 @@ class Traducoes(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_MacAlwaysShowToolWindow)
         self.setGeometry(area)
-        self._remendos: list[Remendo] = []
+        self._quadro = Quadro()
         self._escala = 1.0
 
-    def mostrar(self, remendos: list[Remendo], largura_imagem: int) -> None:
-        if remendos is self._remendos or remendos == self._remendos:
+    def mostrar(self, quadro: Quadro, largura_imagem: int) -> None:
+        if quadro == self._quadro:
             return
-        self._remendos = remendos
-        if not remendos:
+        self._quadro = quadro
+        areas = quadro.areas()
+        if not areas:
             self.hide()
             return
         self._escala = self.width() / largura_imagem
         # Recortar a janela dispensa a transparência, que nem todo Linux oferece.
         formato = QRegion()
-        for remendo in remendos:
-            for c in (remendo.apagar, remendo.escrever):
-                e = self._escala
-                recorte = QRectF(c.x1 * e, c.y1 * e, c.largura * e, c.altura * e)
-                formato += QRegion(recorte.toAlignedRect())
+        for c in areas:
+            e = self._escala
+            recorte = QRectF(c.x1 * e, c.y1 * e, c.largura * e, c.altura * e)
+            formato += QRegion(recorte.toAlignedRect())
         self.setMask(formato)
-        self.show()
-        self._deixar_passar_o_mouse()
-        self.raise_()
+        if not self.isVisible():
+            self.show()
+            self._deixar_passar_o_mouse()
+            self.raise_()
         self.update()
 
     def _deixar_passar_o_mouse(self) -> None:
@@ -123,7 +139,8 @@ class Traducoes(QWidget):
     def paintEvent(self, _evento) -> None:
         pintor = QPainter(self)
         pintor.scale(self._escala, self._escala)
-        pintar(pintor, self._remendos, folga=1 / self._escala)
+        pintar_marcas(pintor, self._quadro.marcas)
+        pintar(pintor, self._quadro.remendos, folga=1 / self._escala)
         pintor.end()
 
 
@@ -268,8 +285,12 @@ def area_nativa(area: QRect, tela: QScreen) -> Regiao:
 
 
 class Aplicativo:
-    def __init__(self, processar: Processar, tela: QScreen, intervalo: float):
+    def __init__(
+        self, detectar: Detectar, processar: Processar, tela: QScreen, intervalo: float
+    ):
+        self._detectar = detectar
         self._processar = processar
+        self._intervalo = math.ceil(intervalo * 1000)
         self._tela = tela
         self._controle: Controle | None = None
         self._traducoes: Traducoes | None = None
@@ -278,14 +299,14 @@ class Aplicativo:
         self._erro_captura: str | None = None
         self._painel = Painel(self._alternar_pausa, self.escolher_area, QApplication.quit)
         self._relogio = QTimer()
-        self._relogio.setInterval(math.ceil(intervalo * 1000))
+        self._relogio.setSingleShot(True)
         self._relogio.timeout.connect(self._avancar)
 
     def escolher_area(self) -> None:
         self._relogio.stop()
         self._painel.hide()
         if self._traducoes:
-            self._traducoes.mostrar([], 1)
+            self._traducoes.mostrar(Quadro(), 1)
         # Dá tempo de as janelas sumirem antes da foto.
         QTimer.singleShot(200, self._abrir_selecao)
 
@@ -302,7 +323,7 @@ class Aplicativo:
         self._controle.pausar()
         self._controle.continuar()
         self._painel.show()
-        self._relogio.start()
+        self._relogio.start(0)
 
     def iniciar(self, area: QRect) -> None:
         self.fechar()
@@ -310,10 +331,15 @@ class Aplicativo:
         self._captura = abrir_area(area_nativa(area, self._tela))
         self._fonte_imagem = self._captura.__enter__()
         self._traducoes = Traducoes(area)
-        self._controle = Controle(self._capturar, self._processar)
+        escolhida = area != self._tela.geometry()
+
+        def detectar(imagem, rolavel):
+            return self._detectar(imagem, rolavel, escolhida)
+
+        self._controle = Controle(self._capturar, detectar, self._processar)
         self._painel.posicionar(self._tela)
         self._painel.show()
-        self._relogio.start()
+        self._relogio.start(0)
 
     def fechar(self) -> None:
         self._relogio.stop()
@@ -323,7 +349,7 @@ class Aplicativo:
             self._captura.__exit__(None, None, None)
             self._captura = None
 
-    def _capturar(self) -> np.ndarray:
+    def _capturar(self) -> tuple[np.ndarray, list[Caixa]]:
         imagem = self._fonte_imagem.capturar()
         self._largura_imagem = imagem.shape[1]
         # O painel não faz parte da página: apaga-o da captura.
@@ -334,7 +360,8 @@ class Aplicativo:
             y1, y2 = int(painel.top() * escala), math.ceil((painel.bottom() + 1) * escala)
             x1, x2 = int(painel.left() * escala), math.ceil((painel.right() + 1) * escala)
             imagem[y1:y2, x1:x2] = 128
-        return imagem
+            return imagem, [Caixa(x1, y1, x2, y2)]
+        return imagem, []
 
     def _alternar_pausa(self) -> None:
         if self._controle.pausado:
@@ -350,6 +377,9 @@ class Aplicativo:
         except ErroDeCaptura as erro:
             self._erro_captura = str(erro)
         self._painel.atualizar(self._situacao(), self._controle.pausado)
+        # Durante a rolagem, acompanha a página mais de perto.
+        rapido = self._controle.em_movimento and not self._controle.pausado
+        self._relogio.start(min(INTERVALO_ROLANDO, self._intervalo) if rapido else self._intervalo)
 
     def _situacao(self) -> str:
         controle = self._controle
@@ -357,20 +387,23 @@ class Aplicativo:
             return f"Erro: {self._erro_captura or controle.erro}"
         if controle.pausado:
             return "Pausado"
-        if controle.trabalhando:
+        esperando, quantidade = len(controle.quadro.marcas), len(controle.quadro.remendos)
+        if controle.traduzindo:
+            if esperando:
+                return f"Traduzindo {esperando}… {controle.segundos} s"
             return f"Traduzindo… {controle.segundos} s"
-        quantidade = len(controle.visiveis)
         if not quantidade:
-            return "Aguardando balões"
+            return "Procurando balões" if not esperando else f"{esperando} encontrados"
         return f"{quantidade} " + ("fala traduzida" if quantidade == 1 else "falas traduzidas")
 
 
 def executar(
+    detectar: Detectar,
     processar: Processar,
     intervalo: float,
     monitor: int = 1,
     regiao: Regiao | None = None,
-    inteira: bool = False,
+    selecionar: bool = False,
 ) -> int:
     """Abre a sobreposição e só retorna quando a pessoa sai."""
     app = QApplication.instance() or QApplication(["tradutor-cartoon"])
@@ -383,7 +416,7 @@ def executar(
         raise ErroDeCaptura(f"monitor {monitor} não existe (disponíveis: 1 a {len(telas)})")
     tela = telas[monitor - 1]
 
-    aplicativo = Aplicativo(processar, tela, intervalo)
+    aplicativo = Aplicativo(detectar, processar, tela, intervalo)
     if regiao:
         # A região vem em unidades da captura; volta para as do Qt.
         escala = 1.0 if sys.platform == "darwin" else tela.devicePixelRatio()
@@ -393,10 +426,10 @@ def executar(
         if area.isEmpty():
             raise ErroDeCaptura("a região fica fora do monitor")
         aplicativo.iniciar(area)
-    elif inteira:
-        aplicativo.iniciar(tela.geometry())
-    else:
+    elif selecionar:
         aplicativo.escolher_area()
+    else:
+        aplicativo.iniciar(tela.geometry())
     try:
         return app.exec()
     finally:

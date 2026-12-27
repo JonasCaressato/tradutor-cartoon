@@ -34,6 +34,26 @@ class Caixa:
             max(self.y2, outra.y2),
         )
 
+    def mover(self, x: int, y: int) -> Caixa:
+        return Caixa(self.x1 + x, self.y1 + y, self.x2 + x, self.y2 + y)
+
+    def cortar(self, outra: Caixa) -> Caixa:
+        """Parte da caixa que está em `outra`; vazia (0 x 0) se não houver."""
+        x1, y1 = max(self.x1, outra.x1), max(self.y1, outra.y1)
+        x2, y2 = min(self.x2, outra.x2), min(self.y2, outra.y2)
+        return Caixa(x1, y1, max(x1, x2), max(y1, y2))
+
+    def ampliar(self, folga: int, limite: Caixa) -> Caixa:
+        """Aumenta a caixa para todos os lados, sem sair do limite."""
+        return Caixa(
+            self.x1 - folga, self.y1 - folga, self.x2 + folga, self.y2 + folga
+        ).cortar(limite)
+
+    def fracao_em(self, outra: Caixa) -> float:
+        """Quanto da área desta caixa está em `outra`, de 0 a 1."""
+        comum = self.cortar(outra)
+        return comum.largura * comum.altura / max(1, self.largura * self.altura)
+
     def distancia(self, outra: Caixa) -> int:
         """Maior vão (horizontal ou vertical) entre as caixas; 0 se se tocam."""
         vao_x = max(self.x1, outra.x1) - min(self.x2, outra.x2)
@@ -59,6 +79,21 @@ class Linha:
     @property
     def tamanho_letra(self) -> int:
         return max(1, min(self.caixa.largura, self.caixa.altura))
+
+
+@dataclass(frozen=True)
+class Fala:
+    """Um texto de quadrinho encontrado, ainda não lido."""
+
+    texto: Caixa
+    balao: Caixa | None = None  # None quando o texto está solto na arte
+
+    @property
+    def caixa(self) -> Caixa:
+        return self.texto.unir(self.balao) if self.balao else self.texto
+
+    def mover(self, x: int, y: int) -> Fala:
+        return Fala(self.texto.mover(x, y), self.balao and self.balao.mover(x, y))
 
 
 @dataclass

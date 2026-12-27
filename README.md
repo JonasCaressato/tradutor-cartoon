@@ -3,8 +3,8 @@
 Ferramenta que lê os balões de gibis, mangás, manhwas e webtoons direto da tela
 para traduzi-los automaticamente.
 
-**Situação atual: etapa 3.** O programa captura a tela, encontra os balões, lê o
-texto, identifica o idioma, traduz as falas e escreve a tradução por cima do balão.
+**Situação atual: etapa 3.** O programa captura a tela, encontra os balões sozinho,
+acompanha a rolagem, lê o texto, identifica o idioma, traduz as falas e escreve a tradução por cima do balão.
 
 | Etapa | O que faz | Situação |
 | --- | --- | --- |
@@ -51,15 +51,20 @@ Para ler quadrinhos em qualquer site ou programa, com a tradução por cima dos 
 tradutor-cartoon sobrepor
 ```
 
-1. Abra o site com os quadrinhos antes de rodar o comando.
-2. Arraste o mouse sobre a página. Marque só a parte dos quadrinhos, sem as barras do
-   navegador nem anúncios.
-3. Leia normalmente. Ao rolar, as traduções somem e voltam quando a página para. Os
-   cliques passam direto para o site.
+Depois, abra o site com os quadrinhos e leia normalmente. Não é preciso marcar nada:
 
-O painel no canto mostra o andamento e tem botões para pausar (e ver o original),
-escolher outra área e sair. Ele pode ser arrastado. Com `--inteira`, usa a tela toda sem
-perguntar; com `--monitor 2`, o segundo monitor.
+- Os balões e textos dos quadrinhos são encontrados sozinhos em toda a tela, inclusive
+  durante a rolagem. Barras do navegador, menus e anúncios são ignorados.
+- Um contorno azul marca o balão encontrado que ainda está sem tradução.
+- As traduções acompanham a página ao rolar. Em rolagem rápida, somem até ela diminuir.
+  Ao voltar a um trecho já lido, reaparecem sem nova tradução.
+- Os cliques passam direto para o site.
+
+O painel no canto mostra o andamento e tem botões para pausar (e ver o original), escolher
+uma área à mão e sair. Ele pode ser arrastado. Com `--monitor 2`, usa o segundo monitor.
+
+Se a busca automática falhar em algum site, use o botão "Área" ou `--selecionar` e arraste
+o mouse sobre os quadrinhos: tudo que estiver ali é tratado como quadrinho.
 
 ### Só no terminal
 
@@ -142,6 +147,9 @@ tradutor-cartoon sobrepor --provedor claude
 
 - **Japonês** (inclusive vertical), **coreano**, **chinês**, **inglês** e
   **espanhol**: leitura testada com as páginas de `tests/paginas`.
+- O detector de balões (11 MB) é baixado de `huggingface.co` na primeira vez. É o
+  [comic-text-and-bubble-detector](https://huggingface.co/ogkalu/comic-text-and-bubble-detector),
+  de ogkalu, com licença Apache 2.0.
 - O coreano usa um modelo extra, baixado sozinho de `modelscope.cn` na primeira vez
   que aparece um texto que o modelo principal não lê bem. Use `--sem-coreano` para
   evitar isso.
@@ -160,15 +168,19 @@ Anthropic; o modelo padrão dela exige retenção de 30 dias.
 
 - O modelo gratuito erra mais em gírias, piadas e falas ambíguas.
 - O provedor `claude` foi testado só com uma API simulada.
-- As páginas de teste são sintéticas, com letra de imprensa. Letras desenhadas,
-  onomatopeias e texto sobre arte carregada terão mais erros.
+- Nenhum detector acerta sempre: um balão pode passar despercebido, e um texto do site
+  colado aos quadrinhos, como o título do capítulo ou um comentário, pode ser traduzido.
+- Fotos e vídeos com texto também podem ser confundidos com quadrinhos. Use "Pausar"
+  quando não estiver lendo.
+- As páginas de teste do repositório são sintéticas, com letra de imprensa. Letra
+  desenhada, principalmente em imagem pequena, e onomatopeias têm mais erros.
+- Só a rolagem vertical é acompanhada. Ao trocar de página, os balões são procurados de
+  novo.
 - A ordem de leitura é uma aproximação: ainda não reconhece os quadros da página.
 - A sobreposição foi testada no Windows e no Linux (X11), não no macOS. No Windows, falta
   testar monitores com escala diferente de 100%.
 - Programas em tela cheia exclusiva podem ficar por cima das traduções.
-- Falas cortadas pela borda da área marcada não são traduzidas até aparecerem inteiras.
-- Tiras de webtoon muito compridas em arquivo único são reduzidas e perdem
-  qualidade. Na tela isso não acontece.
+- Falas cortadas pela borda da tela não são traduzidas até aparecerem inteiras.
 - No macOS, é preciso permitir a "Gravação de Tela" para o terminal. No Linux, a
   captura pode não funcionar em sessões Wayland.
 

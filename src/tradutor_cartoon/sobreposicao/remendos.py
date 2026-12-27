@@ -6,11 +6,11 @@ Todas as medidas são em pixels da imagem capturada.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
-from ..modelos import Balao, Caixa, Pagina
+from ..modelos import Balao, Caixa
 
 Cor = tuple[int, int, int]  # vermelho, verde, azul
 # Recebe texto, tamanho da letra e largura; devolve a largura e a altura ocupadas.
@@ -34,30 +34,17 @@ class Remendo:
     """Área do texto original, a ser coberta."""
     escrever: Caixa
     """Área da tradução, também coberta com a cor de fundo."""
-    vizinhanca: Caixa
-    """Se algo mudar aqui, o remendo não está mais no lugar certo."""
+
+    def mover(self, x: int, y: int) -> Remendo:
+        return replace(self, apagar=self.apagar.mover(x, y), escrever=self.escrever.mover(x, y))
 
 
-def ampliar(caixa: Caixa, folga: int, largura: int, altura: int) -> Caixa:
-    """Aumenta a caixa para todos os lados, sem sair da imagem."""
-    return Caixa(
-        max(0, caixa.x1 - folga),
-        max(0, caixa.y1 - folga),
-        min(largura, caixa.x2 + folga),
-        min(altura, caixa.y2 + folga),
-    )
-
-
-def _cor_em_volta(imagem: np.ndarray, caixa: Caixa) -> Cor:
-    borda = np.concatenate(
-        [
-            imagem[caixa.y1, caixa.x1 : caixa.x2],
-            imagem[caixa.y2 - 1, caixa.x1 : caixa.x2],
-            imagem[caixa.y1 : caixa.y2, caixa.x1],
-            imagem[caixa.y1 : caixa.y2, caixa.x2 - 1],
-        ]
-    )
-    azul, verde, vermelho = (int(v) for v in np.median(borda, axis=0))
+def _cor_de_fundo(imagem: np.ndarray, caixa: Caixa) -> Cor:
+    """Cor mais comum atrás do texto; as letras ocupam menos espaço que o fundo."""
+    pixels = imagem[caixa.y1 : caixa.y2, caixa.x1 : caixa.x2].reshape(-1, 3)
+    faixas = (pixels // 32).astype(np.int32) @ (64, 8, 1)
+    comuns = pixels[faixas == np.bincount(faixas).argmax()]
+    azul, verde, vermelho = (int(v) for v in np.median(comuns, axis=0))
     return vermelho, verde, azul
 
 
@@ -83,13 +70,17 @@ def _encaixar(texto: str, largura: int, altura: int, letra: int, medir: Medidor)
     return LETRA_MINIMA, ocupada
 
 
-def _criar(imagem: np.ndarray, balao: Balao, medir: Medidor) -> Remendo:
+def criar_remendo(imagem: np.ndarray, balao: Balao, medir: Medidor) -> Remendo | None:
+    """Remendo do balão, ou None se não há o que trocar."""
+    if not balao.traducao or balao.traducao == balao.texto:
+        return None
     altura, largura = imagem.shape[:2]
+    tudo = Caixa(0, 0, largura, altura)
     linha = float(np.median([linha.tamanho_letra for linha in balao.linhas]))
     # A caixa do OCR tem folga em volta das letras. Encolher um pouco evita apagar o
     # traço do balão quando o texto encosta nele.
     letra = round(0.75 * linha)
-    apagar = ampliar(balao.caixa_texto, -round(linha / 20), largura, altura)
+    apagar = balao.caixa_texto.ampliar(-round(linha / 20), tudo)
 
     if balao.tem_contorno:
         util_x = round(balao.caixa.largura * MIOLO)
@@ -102,7 +93,7 @@ def _criar(imagem: np.ndarray, balao: Balao, medir: Medidor) -> Remendo:
     tamanho, (ocupa_x, ocupa_y) = _encaixar(balao.traducao, util_x, util_y, letra, medir)
     escrever = _centralizada(centro, ocupa_x + 6, ocupa_y + 6, imagem)
 
-    fundo = _cor_em_volta(imagem, apagar)
+    fundo = _cor_de_fundo(imagem, apagar)
     claro = 0.299 * fundo[0] + 0.587 * fundo[1] + 0.114 * fundo[2] > 127
     return Remendo(
         texto=balao.traducao,
@@ -111,25 +102,4 @@ def _criar(imagem: np.ndarray, balao: Balao, medir: Medidor) -> Remendo:
         cor=(0, 0, 0) if claro else (255, 255, 255),
         apagar=apagar,
         escrever=escrever,
-        vizinhanca=ampliar(balao.caixa.unir(apagar).unir(escrever), 24, largura, altura),
     )
-
-
-def descartar_cortados(pagina: Pagina) -> None:
-    """Tira falas cortadas pela borda da área: pela metade, a tradução sai errada."""
-    pagina.baloes = [
-        balao
-        for balao in pagina.baloes
-        if balao.caixa_texto.x1 > 2
-        and balao.caixa_texto.y1 > 2
-        and balao.caixa_texto.x2 < pagina.largura - 2
-        and balao.caixa_texto.y2 < pagina.altura - 2
-    ]
-
-
-def criar_remendos(imagem: np.ndarray, pagina: Pagina, medir: Medidor) -> list[Remendo]:
-    return [
-        _criar(imagem, balao, medir)
-        for balao in pagina.baloes
-        if balao.traducao and balao.traducao != balao.texto
-    ]
