@@ -82,6 +82,15 @@ def abrir_tela(monitor: int = 1, regiao: Regiao | None = None) -> Iterator[Tela]
         yield Tela(sessao, monitor, regiao)
 
 
+@contextmanager
+def abrir_area(area: Regiao) -> Iterator[Tela]:
+    """Como `abrir_tela`, com a área em coordenadas globais da tela."""
+    with abrir_tela(0) as tela:
+        x, y, largura, altura = area
+        tela._area = {"left": x, "top": y, "width": largura, "height": altura}
+        yield tela
+
+
 def mudou(anterior: np.ndarray | None, atual: np.ndarray) -> bool:
     """Diz se a tela mudou o bastante para valer uma nova leitura."""
     if anterior is None or anterior.shape != atual.shape:

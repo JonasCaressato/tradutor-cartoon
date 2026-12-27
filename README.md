@@ -3,14 +3,14 @@
 Ferramenta que lê os balões de gibis, mangás, manhwas e webtoons direto da tela
 para traduzi-los automaticamente.
 
-**Situação atual: etapa 2.** O programa captura a tela, encontra os balões, lê o
-texto, identifica o idioma e traduz as falas. O resultado aparece no terminal.
+**Situação atual: etapa 3.** O programa captura a tela, encontra os balões, lê o
+texto, identifica o idioma, traduz as falas e escreve a tradução por cima do balão.
 
 | Etapa | O que faz | Situação |
 | --- | --- | --- |
 | 1 | Captura, leitura dos balões e identificação do idioma | pronta no computador |
 | 2 | Tradução com LLM, usando a página inteira como contexto | pronta no computador |
-| 3 | Mostrar a tradução por cima do balão | a fazer |
+| 3 | Mostrar a tradução por cima do balão | pronta no computador |
 | 4 | Aplicativo Android | a fazer |
 
 ## Instalação
@@ -42,6 +42,25 @@ pip install -e .
 ```
 
 ## Uso
+
+Para ler quadrinhos em qualquer site ou programa, com a tradução por cima dos balões
+(antes, instale o modelo gratuito, como explica a seção [Tradução](#tradução)):
+
+```bash
+tradutor-cartoon sobrepor
+```
+
+1. Abra o site com os quadrinhos antes de rodar o comando.
+2. Arraste o mouse sobre a página. Marque só a parte dos quadrinhos, sem as barras do
+   navegador nem anúncios.
+3. Leia normalmente. Ao rolar, as traduções somem e voltam quando a página para. Os
+   cliques passam direto para o site.
+
+O painel no canto mostra o andamento e tem botões para pausar (e ver o original),
+escolher outra área e sair. Ele pode ser arrastado. Com `--inteira`, usa a tela toda sem
+perguntar; com `--monitor 2`, o segundo monitor.
+
+### Só no terminal
 
 Ler o que está na tela:
 
@@ -85,11 +104,8 @@ de chave.
 ollama pull gemma4:e4b
 ```
 
-3. Acrescente `--traduzir` a qualquer comando de leitura:
-
-```bash
-tradutor-cartoon tela --continuo --traduzir
-```
+3. Use `tradutor-cartoon sobrepor`, ou acrescente `--traduzir` aos comandos `tela` e
+   `imagem`.
 
 | Modelo | Download | Quando usar |
 | --- | --- | --- |
@@ -118,7 +134,7 @@ ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.co
 ```
 
 ```bash
-tradutor-cartoon tela --traduzir --provedor claude
+tradutor-cartoon sobrepor --provedor claude
 ```
 
 ## Idiomas
@@ -146,6 +162,9 @@ Anthropic; o modelo padrão dela exige retenção de 30 dias.
 - As páginas de teste são sintéticas, com letra de imprensa. Letras desenhadas,
   onomatopeias e texto sobre arte carregada terão mais erros.
 - A ordem de leitura é uma aproximação: ainda não reconhece os quadros da página.
+- A sobreposição foi testada no Linux (X11), não no Windows nem no macOS.
+- Programas em tela cheia exclusiva podem ficar por cima das traduções.
+- Falas cortadas pela borda da área marcada não são traduzidas até aparecerem inteiras.
 - Tiras de webtoon muito compridas em arquivo único são reduzidas e perdem
   qualidade. Na tela isso não acontece.
 - No macOS, é preciso permitir a "Gravação de Tela" para o terminal. No Linux, a

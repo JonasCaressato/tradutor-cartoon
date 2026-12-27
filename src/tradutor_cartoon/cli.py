@@ -6,6 +6,7 @@ import argparse
 import json
 import logging
 import sys
+import threading
 import time
 
 from .captura import (
@@ -57,16 +58,15 @@ def _intervalo(valor: str) -> float:
 
 
 def criar_parser() -> argparse.ArgumentParser:
+    leitura = argparse.ArgumentParser(add_help=False)
+    leitura.add_argument(
+        "--sem-coreano", action="store_true", help="não baixa nem usa o modelo coreano"
+    )
+    traducao = leitura.add_argument_group("tradução")
     comuns = argparse.ArgumentParser(add_help=False)
     comuns.add_argument("--json", action="store_true", help="imprime o resultado em JSON")
     comuns.add_argument("--marcar", metavar="ARQUIVO", help="salva a imagem com os balões marcados")
-    comuns.add_argument(
-        "--sem-coreano", action="store_true", help="não baixa nem usa o modelo coreano"
-    )
-    traducao = comuns.add_argument_group("tradução")
-    traducao.add_argument(
-        "--traduzir", action="store_true", help="traduz as falas com uma LLM"
-    )
+    comuns.add_argument("--traduzir", action="store_true", help="traduz as falas com uma LLM")
     traducao.add_argument(
         "--para", type=_idioma_destino, default="pt-BR", metavar="IDIOMA", help="padrão: pt-BR"
     )
@@ -83,16 +83,27 @@ def criar_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="tradutor-cartoon", description=__doc__)
     comandos = parser.add_subparsers(dest="comando", required=True)
 
-    imagem = comandos.add_parser("imagem", parents=[comuns], help="lê um arquivo de imagem")
+    imagem = comandos.add_parser("imagem", parents=[leitura, comuns], help="lê um arquivo de imagem")
     imagem.add_argument("arquivo")
 
-    tela = comandos.add_parser("tela", parents=[comuns], help="lê o que está na tela")
+    tela = comandos.add_parser("tela", parents=[leitura, comuns], help="lê o que está na tela")
     tela.add_argument("--monitor", type=int, default=1, help="1 é o principal; 0 é a união de todos")
     tela.add_argument("--regiao", type=_regiao, metavar="X,Y,LARGURA,ALTURA")
     tela.add_argument(
         "--continuo", action="store_true", help="relê sempre que a tela mudar (Ctrl+C encerra)"
     )
     tela.add_argument("--intervalo", type=_intervalo, default=1.0, help="segundos entre capturas")
+
+    sobrepor = comandos.add_parser(
+        "sobrepor", parents=[leitura], help="mostra a tradução por cima dos balões"
+    )
+    sobrepor.add_argument("--monitor", type=int, default=1, help="1 é o principal")
+    area = sobrepor.add_mutually_exclusive_group()
+    area.add_argument("--regiao", type=_regiao, metavar="X,Y,LARGURA,ALTURA")
+    area.add_argument("--inteira", action="store_true", help="usa a tela toda, sem perguntar")
+    sobrepor.add_argument(
+        "--intervalo", type=_intervalo, default=0.4, help="segundos entre capturas"
+    )
     return parser
 
 
@@ -100,6 +111,37 @@ def _criar_tradutor(provedor: str, modelo: str | None) -> Tradutor:
     if provedor == "claude":
         return TradutorClaude(modelo=modelo or MODELO_CLAUDE)
     return TradutorOllama(modelo=modelo or MODELO_OLLAMA)
+
+
+def _sobrepor(args: argparse.Namespace) -> int:
+    from .sobreposicao.janela import executar, medir
+    from .sobreposicao.remendos import criar_remendos, descartar_cortados
+
+    leitor = None
+    tradutor = None
+
+    def preparar() -> None:
+        try:
+            _criar_tradutor(args.provedor, args.modelo).preparar()
+        except ErroDeTraducao:
+            pass  # reaparece no painel, na primeira tradução
+
+    # Enquanto a pessoa escolhe a área, o modelo já vai sendo carregado.
+    threading.Thread(target=preparar, daemon=True).start()
+
+    def processar(imagem, publicar):
+        nonlocal leitor, tradutor
+        leitor = leitor or Leitor(MotorRapidOCR(coreano=not args.sem_coreano))
+        tradutor = tradutor or _criar_tradutor(args.provedor, args.modelo)
+        pagina = leitor.ler(imagem)
+        descartar_cortados(pagina)
+        # Falas já conhecidas aparecem logo; as novas esperam a LLM.
+        tradutor.adiantar(pagina, args.para)
+        publicar(criar_remendos(imagem, pagina, medir))
+        tradutor.traduzir(pagina, args.para)
+        return criar_remendos(imagem, pagina, medir)
+
+    return executar(processar, args.intervalo, args.monitor, args.regiao, args.inteira)
 
 
 def _mostrar(pagina: Pagina, em_json: bool) -> None:
@@ -123,6 +165,13 @@ def main(argv: list[str] | None = None) -> int:
     # No Windows, a saída redirecionada nem sempre aceita japonês ou coreano.
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
+
+    if args.comando == "sobrepor":
+        try:
+            return _sobrepor(args)
+        except ErroDeCaptura as erro:
+            print(f"erro: {erro}", file=sys.stderr)
+            return 1
 
     leitor = Leitor(MotorRapidOCR(coreano=not args.sem_coreano))
     tradutor = None

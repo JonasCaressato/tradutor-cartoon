@@ -7,6 +7,10 @@ captura.py ──> ocr.py ──> baloes.py ──> idioma.py ──> tradutor.p
                            em balões     cada fala      (opcional)
 ```
 
+`sobreposicao/` usa essas etapas para mostrar a tradução na tela: `remendos.py` decide
+posição, cor e tamanho da letra; `controle.py`, quando ler, mostrar e esconder;
+`janela.py` tem as janelas, em Qt.
+
 `leitor.py` liga as etapas de leitura e `cli.py` é a linha de comando.
 
 ## Decisões
@@ -40,6 +44,12 @@ obrigatório por fala, porque modelos pequenos esquecem itens de listas.
 
 **Falhas não escondem a leitura.** Se a tradução falhar, o texto original é mostrado
 mesmo assim. Uma resposta malformada é pedida mais uma vez.
+
+**A sobreposição não pode ler a si mesma.** As traduções também saem na captura da tela.
+Em vez de escondê-las a cada captura, o que faria a tela piscar, a área coberta é trocada
+pela imagem original guardada. Se algo em volta de uma tradução muda, todas somem, porque
+a página rolou. Só `controle.py` decide isso, sem depender de interface, e por isso é
+testado com uma tela simulada.
 
 ## Formato de saída
 

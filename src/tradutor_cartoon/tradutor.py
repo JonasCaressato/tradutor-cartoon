@@ -59,6 +59,12 @@ class RespostaInvalida(Exception):
 class Tradutor(Protocol):
     """Contrato de um tradutor; permite usar outra LLM."""
 
+    def preparar(self) -> None:
+        """Adianta o que for demorado, como carregar o modelo. Não gera erros."""
+
+    def adiantar(self, pagina: Pagina, destino: str) -> None:
+        """Preenche só o que não precisa da LLM; é imediato."""
+
     def traduzir(self, pagina: Pagina, destino: str) -> None:
         """Preenche `traducao` nos balões da página."""
 
@@ -71,13 +77,21 @@ class TradutorLLM(ABC):
         # tela, falas repetidas não são traduzidas de novo.
         self._memoria: OrderedDict[tuple[str, str], str] = OrderedDict()
 
-    def traduzir(self, pagina: Pagina, destino: str) -> None:
+    def preparar(self) -> None:
+        pass
+
+    def adiantar(self, pagina: Pagina, destino: str) -> None:
         pagina.idioma_destino = destino
-        pendentes: dict[int, Balao] = {}
-        for numero, balao in enumerate(pagina.baloes, 1):
+        for balao in pagina.baloes:
             balao.traducao = self._sem_llm(balao, destino)
-            if balao.traducao is None:
-                pendentes[numero] = balao
+
+    def traduzir(self, pagina: Pagina, destino: str) -> None:
+        self.adiantar(pagina, destino)
+        pendentes = {
+            numero: balao
+            for numero, balao in enumerate(pagina.baloes, 1)
+            if balao.traducao is None
+        }
         if not pendentes:
             return
 

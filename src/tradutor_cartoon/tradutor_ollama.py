@@ -16,6 +16,7 @@ from .tradutor import ErroDeTraducao, RespostaInvalida, TradutorLLM
 MODELO_PADRAO = "gemma4:e4b"
 TEMPO_LIMITE = 600.0  # a primeira chamada carrega o modelo; sem placa de vídeo é lento
 CONTEXTO = 8192
+MANTER_CARREGADO = "30m"  # para não recarregar a cada pausa na leitura
 
 
 def endereco() -> str:
@@ -38,6 +39,18 @@ class TradutorOllama(TradutorLLM):
         # Ignora o proxy do sistema, que não alcança a própria máquina.
         self._http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
+    def preparar(self) -> None:
+        # Sem mensagens, o Ollama só carrega o modelo.
+        corpo = {
+            "model": self._modelo,
+            "keep_alive": MANTER_CARREGADO,
+            "options": {"num_ctx": CONTEXTO},
+        }
+        try:
+            self._enviar(corpo)
+        except ErroDeTraducao:
+            pass  # o mesmo erro aparece, com explicação, na primeira tradução
+
     def _chamar(self, instrucoes: str, pedido: str, ids: list[int]) -> dict[int, str]:
         # Um campo obrigatório por fala: modelos pequenos esquecem itens de listas.
         chaves = [str(numero) for numero in ids]
@@ -54,6 +67,7 @@ class TradutorOllama(TradutorLLM):
             },
             "stream": False,
             "think": False,
+            "keep_alive": MANTER_CARREGADO,
             "options": {"temperature": 0.2, "num_ctx": CONTEXTO, "num_predict": 3000},
         }
         resposta = self._enviar(corpo)
