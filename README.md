@@ -15,29 +15,30 @@ texto, identifica o idioma, traduz as falas e escreve a tradução por cima do b
 
 ## Instalação
 
-Precisa de [Python](https://www.python.org/downloads/) 3.10 ou mais novo.
+Precisa de [Python](https://www.python.org/downloads/) 3.10 ou mais novo (testado com o
+3.13) e do [Git](https://git-scm.com/downloads).
+
+### Windows
+
+No PowerShell, um comando por vez:
+
+```powershell
+git clone https://github.com/JonasCaressato/tradutor-cartoon.git
+cd tradutor-cartoon
+py -m venv .venv
+.venv\Scripts\python -m pip install -e .
+```
+
+Nos exemplos abaixo, troque `tradutor-cartoon` por `.venv\Scripts\tradutor-cartoon`.
+Assim não é preciso ativar o ambiente, o que o PowerShell costuma bloquear.
+
+### Linux e macOS
 
 ```bash
 git clone https://github.com/JonasCaressato/tradutor-cartoon.git
 cd tradutor-cartoon
-python -m venv .venv
-```
-
-Ative o ambiente no Linux ou macOS:
-
-```bash
+python3 -m venv .venv
 source .venv/bin/activate
-```
-
-Ou no Windows (PowerShell):
-
-```powershell
-.venv\Scripts\Activate.ps1
-```
-
-E instale:
-
-```bash
 pip install -e .
 ```
 
@@ -162,7 +163,8 @@ Anthropic; o modelo padrão dela exige retenção de 30 dias.
 - As páginas de teste são sintéticas, com letra de imprensa. Letras desenhadas,
   onomatopeias e texto sobre arte carregada terão mais erros.
 - A ordem de leitura é uma aproximação: ainda não reconhece os quadros da página.
-- A sobreposição foi testada no Linux (X11), não no Windows nem no macOS.
+- A sobreposição foi testada no Windows e no Linux (X11), não no macOS. No Windows, falta
+  testar monitores com escala diferente de 100%.
 - Programas em tela cheia exclusiva podem ficar por cima das traduções.
 - Falas cortadas pela borda da área marcada não são traduzidas até aparecerem inteiras.
 - Tiras de webtoon muito compridas em arquivo único são reduzidas e perdem
